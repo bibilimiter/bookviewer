@@ -47,7 +47,7 @@
     <span class="grow"></span>
     <button id="sizeBtn" class="btn" title="表紙の大きさ（スマホは2本指で広げる・つまむ、PC は Ctrl＋ホイールでも）"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg><span id="sizeLbl" class="lbl">中</span></button>
     <button id="folderNew" class="btn" title="新しいフォルダを作る（本を分けて入れる）"><svg class="ic" aria-hidden="true"><use href="#i-folderplus"/></svg><span class="lbl">新しいフォルダ</span></button>
-    <button id="editBtn" class="btn" title="本を移す・消すボタンを出す"><svg class="ic" aria-hidden="true"><use href="#i-edit"/></svg><span id="editLbl" class="lbl">編集</span></button>
+    <button id="editBtn" class="btn" title="本の名前を変える・移す・消すボタンを出す"><svg class="ic" aria-hidden="true"><use href="#i-edit"/></svg><span id="editLbl" class="lbl">編集</span></button>
     <button id="pickDir" class="btn" title="本の入ったフォルダを選ぶ" hidden><svg class="ic" aria-hidden="true"><use href="#i-folder"/></svg><span id="pickLbl" class="lbl">フォルダを選ぶ</span></button>
     <input id="fileInput" type="file" accept=".zip,.cbz,.pdf,application/zip,application/pdf" multiple hidden>
   </header>
@@ -61,6 +61,7 @@
       <option value="recent">読んだ順</option>
       <option value="name">名前の順</option>
       <option value="added">取りこんだ順</option>
+      <option value="date">日付の新しい順</option>
       <option value="size">大きい順</option>
     </select>
   </div>

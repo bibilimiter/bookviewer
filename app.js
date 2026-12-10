@@ -1,7 +1,7 @@
 // BookViewer：漫画（JPEG の入った ZIP）と小説（PDF）を読む。Windows・Android・iPad のブラウザで動く（PWA）
 'use strict';
 
-const APP_VERSION = 'v38';  // 画面を直したら、sw.js の VERSION といっしょに上げる
+const APP_VERSION = 'v39';  // 画面を直したら、sw.js の VERSION といっしょに上げる
 
 const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 // 日本語の文字の読み方の表（CMap）と標準の字の形。これがないと、日本語の PDF から文字を取り出せないことがある
@@ -372,7 +372,11 @@ async function walkDir(h, path, out) {
   for await (const [name, child] of h.entries()) {
     if (name.startsWith('.')) continue;
     if (child.kind === 'directory') await walkDir(child, path + name + '/', out);
-    else if (BOOK_RE.test(name)) out.push({ id: 'dir:' + path + name, src: 'dir', title: baseName(name), folder: path, kind: kindOf(name), handle: child });
+    else if (BOOK_RE.test(name)) {
+      const it = { id: 'dir:' + path + name, src: 'dir', title: baseName(name), folder: path, kind: kindOf(name), handle: child };
+      try { const f = await child.getFile(); it.size = f.size; it.mtime = f.lastModified; } catch (e) { }  // 大きさと日付（中身は読まない）
+      out.push(it);
+    }
   }
   return out;
 }
@@ -449,12 +453,25 @@ async function showLibrary() {
   let local = [];
   try { local = await dbAll('books'); } catch (e) { }
   local.forEach((b) => { b.title = b.title.replace(/\.book$/i, ''); });
+  // v39：前の版で取りこんだ本は、ファイルの日付を表紙の札（大きさ:日付）から読んで覚えなおす
+  for (const b of local) {
+    if (b.mtime != null) continue;
+    try { const c = await dbGet('covers', b.id); b.mtime = (c && c.stamp && +String(c.stamp).split(':')[1]) || 0; await dbPut('books', b.id, b); } catch (e) { }
+  }
   const items = [...DIR.items, ...local];
+  // v39：編集で付けた名前（bv_names = { 本のid: 名前 }）。もとの名前は orig にとっておく
+  const names = loadJson('bv_names', {});
+  for (const it of items) {
+    if (it.orig == null) it.orig = it.title;
+    it.renamed = !!names[it.id];
+    it.title = names[it.id] || it.orig;
+  }
   const t = (it) => Math.max(loadJson('bv_pos_' + it.id, {}).t || 0, loadJson('bv_listen_' + it.id, {}).t || 0);  // 🎧 の本は聞いた時刻
   const byName = (a, b) => collator.compare((a.folder || '') + a.title, (b.folder || '') + b.title);
   const sort = LIB.sort;
   items.sort(sort === 'name' ? byName
     : sort === 'added' ? (a, b) => ((b.added || 0) - (a.added || 0)) || byName(a, b)
+    : sort === 'date' ? (a, b) => (dateOf(b) - dateOf(a)) || byName(a, b)
     : sort === 'size' ? (a, b) => ((b.size || 0) - (a.size || 0)) || byName(a, b)
     : (a, b) => (t(b) - t(a)) || byName(a, b));
   $('libTools').hidden = !items.length;
@@ -472,7 +489,7 @@ async function showLibrary() {
   const q = normTitle(LIB.q);
   if (q) {
     $('folderBar').hidden = true;
-    const hit = items.filter((it) => normTitle(it.title + ' ' + (it.folder || '') + ' ' + (folderOf(it) || '')).includes(q));
+    const hit = items.filter((it) => normTitle(it.title + ' ' + it.orig + ' ' + (it.folder || '') + ' ' + (folderOf(it) || '')).includes(q));
     if (!hit.length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = '「' + LIB.q + '」に合う本はありません'; box.append(p); }
     renderCards(box, hit);
     $('libHint').hidden = true;
@@ -600,7 +617,7 @@ function setEdit(on) {
   document.body.classList.toggle('editmode', on);
   $('editBtn').classList.toggle('on', on);
   $('editLbl').textContent = on ? '編集を終わる' : '編集';
-  $('editBtn').title = on ? '編集を終わる' : '本を移す・消すボタンを出す';
+  $('editBtn').title = on ? '編集を終わる' : '本の名前を変える・移す・消すボタンを出す';
 }
 $('editBtn').onclick = () => setEdit(!document.body.classList.contains('editmode'));
 $('moveDlg').onclick = (e) => { if (e.target === $('moveDlg')) $('moveDlg').hidden = true; };
@@ -643,13 +660,26 @@ for (const id of ['library', 'setView']) {
 }
 applyShelfSize(false);
 
+// ファイルの日付（Windows のフォルダの本はファイルの更新日。取りこんだ本は、取りこむ前のファイルの日付。わからなければ取りこんだ日）
+function dateOf(it) { return it.mtime || it.added || 0; }
+function dateText(t) { const d = new Date(t); return d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate(); }
+// v39：本の名前を変える（ファイルそのものの名前は変えず、本棚に出す名前だけを変える）
+function renameBook(it) {
+  const n = prompt('本の新しい名前\n（何も入れずに OK を押すと、もとの名前「' + it.orig + '」にもどります）', it.title);
+  if (n == null) return;
+  const v = n.trim().replace(/\s+/g, ' ');
+  const m = loadJson('bv_names', {});
+  if (!v || v === it.orig) delete m[it.id]; else m[it.id] = v;
+  saveJson('bv_names', m);
+  showLibrary();
+}
 function mbText(b) { const m = b / 1048576; if (m < 0.1) return '0.1 MB 未満'; return m >= 1000 ? (Math.round(m / 102.4) / 10) + ' GB' : (m >= 10 ? Math.round(m) : Math.round(m * 10) / 10) + ' MB'; }
 
 // 本の札を並べる（本棚と、巻の一覧で使う）
 function renderCards(box, items) {
   for (const it of items) {
     const el = document.createElement('div'); el.className = 'book';
-    el.title = (it.folder || '') + it.title;
+    el.title = (it.folder || '') + (it.renamed ? it.title + '\n（もとの名前：' + it.orig + '）' : it.title);
     const label = it.kind === 'pdf' ? 'PDF' : '漫画';
     const cv = document.createElement('div'); cv.className = 'cv'; cv.textContent = label;
     const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = label;
@@ -658,6 +688,7 @@ function renderCards(box, items) {
     const p = document.createElement('div'); p.className = 'p';
     const pt = document.createElement('span'); p.append(pt);
     if (it.size && !it.parent) { const z = document.createElement('span'); z.className = 'sz'; z.textContent = mbText(it.size); pt.after(z); }
+    if (dateOf(it) && !it.parent) { const d = document.createElement('span'); d.className = 'dt'; d.textContent = dateText(dateOf(it)); d.title = it.mtime ? 'ファイルの日付' : '取りこんだ日'; p.append(d); }
     const setProg = (c) => {
       if (c && c.set) {  // 何巻かのまとめ
         tag.textContent = '全' + c.n + '巻';
@@ -668,7 +699,7 @@ function renderCards(box, items) {
       }
       if (c && c.listen) {  // BookPlayer の本（聞きながら読む）
         tag.innerHTML = '<svg class="ic" aria-hidden="true"><use href="#i-head"/></svg>聞く';
-        if (c.title) ti.textContent = c.title;
+        if (c.title && !it.renamed) ti.textContent = c.title;
         pt.textContent = window.LISTEN ? LISTEN.progress(it, c.tracks) : '';
         fill.style.width = '0';
         return;
@@ -678,6 +709,13 @@ function renderCards(box, items) {
       el.classList.toggle('done', g.ratio >= 1);  // 読み終わった本には印
     };
     setProg(null);
+    const btns = document.createElement('span'); btns.className = 'pbtns';
+    if (!it.parent) {
+      const rn = document.createElement('button'); rn.className = 'btn mv'; rn.textContent = '名前';
+      rn.title = '本棚に出す名前を変える';
+      rn.onclick = (ev) => { ev.stopPropagation(); renameBook(it); };
+      btns.append(rn); p.append(btns);
+    }
     if (it.src === 'local' && !it.parent) {
       const del = document.createElement('button'); del.className = 'btn del'; del.textContent = '消す';
       del.onclick = async (ev) => {
@@ -685,6 +723,7 @@ function renderCards(box, items) {
         if (!confirm('「' + it.title + '」をこの端末から消しますか？\n（取りこむ前のもとのファイルは消えません）')) return;
         await dbDel('files', it.id); await dbDel('covers', it.id); await dbDel('books', it.id);
         { const m = shelfMap(); if (m[it.id]) { delete m[it.id]; saveJson('bv_shelf', m); } }
+        { const m = loadJson('bv_names', {}); if (m[it.id]) { delete m[it.id]; saveJson('bv_names', m); } }
         // まとめの中の巻の表紙と、読んだ位置も消す
         try { for (const k of await dbKeys('covers')) if (String(k).startsWith(it.id + '#')) await dbDel('covers', k); } catch (e) { }
         try {
@@ -696,8 +735,7 @@ function renderCards(box, items) {
       };
       const mv = document.createElement('button'); mv.className = 'btn mv'; mv.textContent = '移す';
       mv.onclick = (ev) => { ev.stopPropagation(); moveBook(it); };
-      const btns = document.createElement('span'); btns.className = 'pbtns'; btns.append(mv, del);
-      p.append(btns);
+      btns.append(mv, del);
     }
     // まとめの中で、いま読んでいる巻に目印を付ける
     const cur = it.parent && (loadJson('bv_pos_' + it.parent.id, {}) || {}).vol === it.entry;
@@ -741,7 +779,7 @@ async function openItem(it) {
 }
 // ZIP の中の1冊を、外の ZIP と同じ本として開く（読んだ位置なども外の ZIP の名前で覚える）
 function singleInner(it, e) {
-  return { id: it.id, title: it.title, entry: e.name, kind: kindOf(e.name), parent: it, single: true, src: it.src, handle: it.handle };
+  return { id: it.id, title: it.title, renamed: it.renamed, entry: e.name, kind: kindOf(e.name), parent: it, single: true, src: it.src, handle: it.handle };
 }
 function showSet(it, vols) {
   SET.item = it; SET.open = true;
@@ -813,7 +851,7 @@ $('fileInput').addEventListener('change', async (ev) => {
       await step('本の中身をしまっています', big, () => dbPut('files', id, f));  // うまくしまえないときは、dbPut がバイト列にしてしまいなおす
       cover.stamp = f.size + ':' + (f.lastModified || 0);
       await step('表紙をしまっています', 60000, () => dbPut('covers', id, cover));
-      await step('本棚に書いています', 60000, () => dbPut('books', id, { id, src: 'local', title: baseName(f.name), kind, size: f.size, added: Date.now() }));
+      await step('本棚に書いています', 60000, () => dbPut('books', id, { id, src: 'local', title: baseName(f.name), kind, size: f.size, added: Date.now(), mtime: f.lastModified || 0 }));
       done++;
     } catch (e) {
       bad.push(f.name + '：' + (e && e.name === 'QuotaExceededError' ? '端末の空きが足りません' : errText(e)));

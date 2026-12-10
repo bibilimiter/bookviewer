@@ -290,3 +290,7 @@ body.editmode #library .book:not(.folder) .cv { outline: 2px dashed #64748b; out
   .vpanel { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 80%; border-radius: 16px 16px 0 0; border-bottom: 0;
     padding-bottom: max(16px, env(safe-area-inset-bottom)); }
 }
+/* v39：ファイルの日付 */
+.book .dt { color: var(--sub); }
+.books.list .book .dt::before { content: '・'; }
+.books:not(.list) .book .dt { flex-basis: 100%; font-size: 12px; }
