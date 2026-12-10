@@ -48,7 +48,7 @@
     $('library').hidden = true; $('setView').hidden = true; view.hidden = false;
     document.body.classList.toggle('lsfull', !!settings.full);
     $('lsTitle').classList.remove('open');
-    $('lsTitle').textContent = (m.title || item.title) + (m.author ? '　' + m.author : '');
+    $('lsTitle').textContent = ((item.renamed ? item.title : m.title) || item.title) + (m.author ? '　' + m.author : '');
     $('lsPages').innerHTML = ''; $('lsLine').textContent = '';
     const ld = $('lsLoading'); ld.hidden = false;
     const t0 = Date.now();
@@ -414,7 +414,7 @@
     if (!('mediaSession' in navigator)) return;
     const t = S.manifest.tracks[S.track];
     const art = S.coverUrl ? [{ src: S.coverUrl, sizes: '512x512', type: 'image/jpeg' }] : [];
-    try { navigator.mediaSession.metadata = new MediaMetadata({ title: t.title || '', artist: S.manifest.author || '', album: S.manifest.title || S.item.title, artwork: art }); } catch (e) { }
+    try { navigator.mediaSession.metadata = new MediaMetadata({ title: t.title || '', artist: S.manifest.author || '', album: (S.item.renamed ? S.item.title : S.manifest.title) || S.item.title, artwork: art }); } catch (e) { }
     const h = {
       play: () => audio.play(), pause: () => audio.pause(),
       seekbackward: () => seekTo(posNow() - 15), seekforward: () => seekTo(posNow() + 30),
