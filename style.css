@@ -300,3 +300,23 @@ body.editmode #library .book:not(.folder) .cv { outline: 2px dashed #64748b; out
 .book .dt { color: var(--sub); }
 .books.list .book .dt::before { content: '・'; }
 .books:not(.list) .book .dt { flex-basis: 100%; font-size: 12px; }
+
+/* v42：ページ番号を押して飛ぶ */
+.pageno { cursor: pointer; text-decoration: underline dotted rgba(255,255,255,.5); text-underline-offset: 3px; }
+
+/* v42：文字をえらんでコピー（PDF の上に見えない文字を重ねる） */
+#reader.selmode #stage { touch-action: auto; }
+#pages .textLayer { position: absolute; overflow: hidden; line-height: 1; text-align: initial; transform-origin: 0 0; z-index: 2;
+  -webkit-text-size-adjust: none; text-size-adjust: none; forced-color-adjust: none;
+  user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
+#pages .textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
+#pages .textLayer span.markedContent { top: 0; height: 0; }
+#pages .textLayer ::selection { background: rgba(37,99,235,.35); }
+#pages .textLayer br::selection { background: transparent; }
+#pages .textLayer .endOfContent { display: block; position: absolute; inset: 100% 0 0; z-index: -1; cursor: default; user-select: none; -webkit-user-select: none; }
+#pages .textLayer .endOfContent.active { top: 0; }
+.selbar { position: absolute; left: 50%; transform: translateX(-50%); top: calc(max(10px, calc(env(safe-area-inset-top) + var(--topx))) + 4px); z-index: 16;
+  display: flex; gap: 6px; align-items: center; background: rgba(17,24,39,.94); border: 1px solid var(--accent); border-radius: 999px;
+  padding: 5px 6px 5px 12px; max-width: calc(100% - 24px); }
+.selbar .ctext { color: #93c5fd; }
+.selbar .btn.tiny { border-radius: 999px; padding: 5px 10px; font-size: 13px; }

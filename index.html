@@ -118,9 +118,16 @@
     <div class="vrow"><span>ページの数</span><button id="spreadBtn" class="btn" title="1ページ／見開き"></button></div>
     <div class="vrow"><span>見開きの組み合わせ</span><button id="shiftBtn" class="btn" title="見開きの組み合わせを1ページずらす（見開きのときだけ）"></button></div>
     <div class="vrow"><span>まわりの余白</span><button id="cropBtn" class="btn" title="ページのまわりの余白を切って、大きく出す"></button></div>
+    <div class="vrow"><span>横幅に合わせる<small>（説明書など）</small></span><button id="fitBtn" class="btn" title="ページの横幅を画面の幅に合わせて、上から下へ読む"></button></div>
+    <div id="selRow" class="vrow"><span>文字をえらんでコピー</span><button id="selBtn" class="btn" title="ページの文字をえらんでコピーする（PDF）">えらぶ</button></div>
     <div class="vrow"><span>めくる動き</span><button id="flipBtn" class="btn" title="ページをめくる動き"></button></div>
     <div class="vrow"><span>ページの色<small>（全部の本）</small></span><button id="toneBtn" class="btn" title="ページの色（夜に読むとき）"></button></div>
   </aside>
+  <div id="selBar" class="selbar" hidden>
+    <span class="ctext">文字をえらんでください</span>
+    <button id="selCopy" class="btn tiny primary">コピー</button>
+    <button id="selEnd" class="btn tiny">✕ おわる</button>
+  </div>
   <div id="searchChip" class="chip" hidden>
     <span id="chipText" class="ctext"></span>
     <button id="chipBack" class="btn tiny primary"></button>
@@ -158,7 +165,7 @@
   </aside>
   <footer id="bottomBar" class="bar overlay bottom">
     <input id="slider" type="range" min="1" max="1" value="1">
-    <span id="pageNo" class="pageno"></span>
+    <span id="pageNo" class="pageno" title="押すとページ番号を入れて飛べます（G キー）"></span>
   </footer>
 </section>
 
