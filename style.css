@@ -115,6 +115,12 @@ input, textarea { user-select: text; -webkit-user-select: text; -webkit-touch-ca
 .mrow .hit { flex: 1; border-bottom: 0; min-width: 0; }
 .hit.here { background: #1e3a5f; }
 
+/* 目次（PDF に元から入っている目次） */
+#tocList .hit { padding-top: 9px; padding-bottom: 9px; }
+#tocList .ht { flex: 1; word-break: normal; overflow-wrap: anywhere; }
+#tocList .hp { width: auto; text-align: right; order: 2; }
+#tocList .hit.nopage { cursor: default; color: var(--sub); }
+
 /* 聞く画面（BookPlayer の本） */
 #listen { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
 #listen[hidden] { display: none; }
