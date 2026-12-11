@@ -1,7 +1,7 @@
 // BookViewer：漫画（JPEG の入った ZIP）と小説（PDF）を読む。Windows・Android・iPad のブラウザで動く（PWA）
 'use strict';
 
-const APP_VERSION = 'v39';  // 画面を直したら、sw.js の VERSION といっしょに上げる
+const APP_VERSION = 'v40';  // 画面を直したら、sw.js の VERSION といっしょに上げる
 
 const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 // 日本語の文字の読み方の表（CMap）と標準の字の形。これがないと、日本語の PDF から文字を取り出せないことがある
@@ -373,7 +373,7 @@ async function walkDir(h, path, out) {
     if (name.startsWith('.')) continue;
     if (child.kind === 'directory') await walkDir(child, path + name + '/', out);
     else if (BOOK_RE.test(name)) {
-      const it = { id: 'dir:' + path + name, src: 'dir', title: baseName(name), folder: path, kind: kindOf(name), handle: child };
+      const it = { id: 'dir:' + path + name, src: 'dir', title: baseName(name), folder: path, kind: kindOf(name), handle: child, dir: h };
       try { const f = await child.getFile(); it.size = f.size; it.mtime = f.lastModified; } catch (e) { }  // 大きさと日付（中身は読まない）
       out.push(it);
     }
@@ -663,15 +663,67 @@ applyShelfSize(false);
 // ファイルの日付（Windows のフォルダの本はファイルの更新日。取りこんだ本は、取りこむ前のファイルの日付。わからなければ取りこんだ日）
 function dateOf(it) { return it.mtime || it.added || 0; }
 function dateText(t) { const d = new Date(t); return d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate(); }
-// v39：本の名前を変える（ファイルそのものの名前は変えず、本棚に出す名前だけを変える）
-function renameBook(it) {
-  const n = prompt('本の新しい名前\n（何も入れずに OK を押すと、もとの名前「' + it.orig + '」にもどります）', it.title);
+// v40：本の名前を変える
+// Windows のフォルダの本：PC の中のファイル名そのものを変える。読んだ位置・しおりなども新しい名前へ引きつぐ
+// 取りこんだ本：端末の中にしまった本の名前を変える（本の見分けは変わらないので、読んだ位置はそのまま）
+const BAD_CH = /[\\/:*?"<>|]/;
+async function renameBook(it) {
+  const dir = it.src === 'dir';
+  const n = prompt(dir ? '新しいファイル名（PC の中のファイル名が変わります。読んだ位置・しおりはそのまま引きつぎます）' : '本の新しい名前', it.title);
   if (n == null) return;
   const v = n.trim().replace(/\s+/g, ' ');
-  const m = loadJson('bv_names', {});
-  if (!v || v === it.orig) delete m[it.id]; else m[it.id] = v;
-  saveJson('bv_names', m);
-  showLibrary();
+  if (!v || v === it.title) return;
+  const names = loadJson('bv_names', {});
+  if (!dir) {
+    try {
+      const b = await dbGet('books', it.id); if (!b) return;
+      b.title = v; await dbPut('books', it.id, b);
+    } catch (e) { alert('名前を変えられませんでした（' + errText(e) + '）'); return; }
+    if (names[it.id]) { delete names[it.id]; saveJson('bv_names', names); }
+    showLibrary();
+    return;
+  }
+  if (BAD_CH.test(v)) { alert('ファイル名に使えない文字（\\ / : * ? " < > |）が入っています'); return; }
+  const oldName = it.handle.name;
+  const newName = v + oldName.match(/(\.book)?\.(zip|cbz|pdf)$/i)[0];
+  if (typeof it.handle.move !== 'function') { alert('このブラウザでは PC のファイル名を変えられません（Chrome か Edge を新しくしてください）'); return; }
+  try {
+    // ファイル名を変えるには、書きかえの許しが要る（ブラウザが確かめてきます）
+    let p = 'denied';
+    try { p = await it.handle.requestPermission({ mode: 'readwrite' }); } catch (e) { }
+    if (p !== 'granted') { alert('ファイル名を変えるのを許してもらえなかったので、変えませんでした'); return; }
+    // 同じ名前のファイルがあるときは、上書きしないように変えない（大文字・小文字だけのちがいは同じファイル）
+    if (newName.toLowerCase() !== oldName.toLowerCase()) {
+      let exists = true;
+      try { await it.dir.getFileHandle(newName); } catch (e) { if (e && e.name === 'NotFoundError') exists = false; }
+      if (exists) { alert('同じ名前のファイル「' + newName + '」がもうあるので、変えませんでした'); return; }
+    }
+    await it.handle.move(newName);
+  } catch (e) { alert('ファイル名を変えられませんでした（' + errText(e) + '）'); return; }
+  await moveMemory(it.id, 'dir:' + it.folder + newName);
+  if (names[it.id]) { delete names[it.id]; saveJson('bv_names', names); }
+  toast('ファイル名を「' + newName + '」に変えました');
+  await scanDir();
+}
+// 本の見分け（id）が変わったとき：読んだ位置・見せ方・しおり・聞いた位置・表紙・検索用の文字を新しい id へ移す
+async function moveMemory(a, b) {
+  const sub = (k, pre) => (k === pre + a ? pre + b : k.startsWith(pre + a + '#') ? pre + b + k.slice((pre + a).length) : null);
+  try {
+    for (const k of Object.keys(localStorage)) {
+      for (const pre of ['bv_pos_', 'bv_view_', 'bv_marks_', 'bv_listen_']) {
+        const nk = sub(k, pre);
+        if (nk) { localStorage.setItem(nk, localStorage.getItem(k)); localStorage.removeItem(k); break; }
+      }
+    }
+  } catch (e) { }
+  for (const st of ['covers', 'texts']) {
+    try {
+      for (const k of await dbKeys(st)) {
+        const nk = sub(String(k), '');
+        if (nk) { const v = await dbGet(st, k); await dbPut(st, nk, v); await dbDel(st, k); }
+      }
+    } catch (e) { }
+  }
 }
 function mbText(b) { const m = b / 1048576; if (m < 0.1) return '0.1 MB 未満'; return m >= 1000 ? (Math.round(m / 102.4) / 10) + ' GB' : (m >= 10 ? Math.round(m) : Math.round(m * 10) / 10) + ' MB'; }
 
@@ -712,7 +764,7 @@ function renderCards(box, items) {
     const btns = document.createElement('span'); btns.className = 'pbtns';
     if (!it.parent) {
       const rn = document.createElement('button'); rn.className = 'btn mv'; rn.textContent = '名前';
-      rn.title = '本棚に出す名前を変える';
+      rn.title = it.src === 'dir' ? 'PC のファイル名を変える' : '本の名前を変える';
       rn.onclick = (ev) => { ev.stopPropagation(); renameBook(it); };
       btns.append(rn); p.append(btns);
     }
