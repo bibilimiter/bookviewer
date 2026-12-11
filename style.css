@@ -116,6 +116,11 @@ input, textarea { user-select: text; -webkit-user-select: text; -webkit-touch-ca
 .hit.here { background: #1e3a5f; }
 
 /* 目次（PDF に元から入っている目次） */
+#tocList .trow { display: flex; align-items: stretch; border-bottom: 1px solid var(--line); }
+#tocList .trow .hit { flex: 1; min-width: 0; border-bottom: 0; padding-left: 2px; }
+#tocList .twist { flex: none; width: 34px; background: transparent; border: 0; color: var(--sub); font-size: 12px; cursor: pointer; padding: 0; }
+#tocList .twist:hover { color: var(--text); background: #374151; }
+#tocList .twist.none { visibility: hidden; cursor: default; }
 #tocList .hit { padding-top: 9px; padding-bottom: 9px; }
 #tocList .ht { flex: 1; word-break: normal; overflow-wrap: anywhere; }
 #tocList .hp { width: auto; text-align: right; order: 2; }
