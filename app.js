@@ -1,7 +1,7 @@
 // BookViewer：漫画（JPEG の入った ZIP）と小説（PDF）を読む。Windows・Android・iPad のブラウザで動く（PWA）
 'use strict';
 
-const APP_VERSION = 'v43';  // 画面を直したら、sw.js の VERSION といっしょに上げる
+const APP_VERSION = 'v44';  // 画面を直したら、sw.js の VERSION といっしょに上げる
 
 const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 // 日本語の文字の読み方の表（CMap）と標準の字の形。これがないと、日本語の PDF から文字を取り出せないことがある
@@ -745,7 +745,7 @@ applyShelfSize(false);
 
 // ファイルの日付（Windows のフォルダの本はファイルの更新日。取りこんだ本は、取りこむ前のファイルの日付。わからなければ取りこんだ日）
 function dateOf(it) { return it.mtime || it.added || 0; }
-function dateText(t) { const d = new Date(t); return d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate(); }
+function dateText(t) { const d = new Date(t); return d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate() + ' ' + d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); }  // v44：時刻も出す
 // v40：本の名前を変える
 // Windows のフォルダの本：PC の中のファイル名そのものを変える。読んだ位置・しおりなども新しい名前へ引きつぐ
 // 取りこんだ本：端末の中にしまった本の名前を変える（本の見分けは変わらないので、読んだ位置はそのまま）
