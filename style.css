@@ -294,3 +294,8 @@ body.editmode #library .book:not(.folder) .cv { outline: 2px dashed #64748b; out
 .book .dt { color: var(--sub); }
 .books.list .book .dt::before { content: '・'; }
 .books:not(.list) .book .dt { flex-basis: 100%; font-size: 12px; }
+/* v41：目次 */
+.hit.toc { width: 100%; }
+.hit.toc .ht { flex: 1; min-width: 0; }
+.hit.toc .hp { width: auto; text-align: right; }
+.hit.toc:disabled { opacity: .5; cursor: default; }

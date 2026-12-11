@@ -1,7 +1,7 @@
 // BookViewer：漫画（JPEG の入った ZIP）と小説（PDF）を読む。Windows・Android・iPad のブラウザで動く（PWA）
 'use strict';
 
-const APP_VERSION = 'v40';  // 画面を直したら、sw.js の VERSION といっしょに上げる
+const APP_VERSION = 'v41';  // 画面を直したら、sw.js の VERSION といっしょに上げる
 
 const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 // 日本語の文字の読み方の表（CMap）と標準の字の形。これがないと、日本語の PDF から文字を取り出せないことがある
@@ -303,6 +303,26 @@ async function pdfSource(blob) {
       pg.scale = s;
     },
     close() { task.destroy(); },
+    // v41：PDF に入っている目次（しおり）。[{ t: 題, d: 深さ, p: ページ（0から。わからなければ null） }]
+    async outline() {
+      const out = [];
+      let ol = null;
+      try { ol = await pdf.getOutline(); } catch (e) { return out; }
+      const walk = async (items, d) => {
+        for (const o of items || []) {
+          let p = null;
+          try {
+            let dest = o.dest;
+            if (typeof dest === 'string') dest = await pdf.getDestination(dest);
+            if (Array.isArray(dest) && dest[0] != null) p = typeof dest[0] === 'object' ? await pdf.getPageIndex(dest[0]) : (Number.isInteger(dest[0]) ? dest[0] : null);
+          } catch (e) { }
+          out.push({ t: String(o.title || '').trim() || '（題なし）', d, p });
+          await walk(o.items, d + 1);
+        }
+      };
+      await walk(ol, 0);
+      return out;
+    },
     query: '',
     // i ページ目の文字（検索用）
     async text(i) {
@@ -1475,7 +1495,7 @@ async function openBook(item, noPush) {
   R.open = true; R.item = item; R.back = null;
   R.opt = Object.assign({ dir: 'rtl', spread: 'auto', shift: item.kind === 'zip', crop: item.kind === 'pdf' }, loadJson('bv_view_' + item.id, {}));
   R.wide = new Set(); R.gs = null; R.crops = new Map(); R.cropBase = undefined;
-  closeMarks();
+  closeMarks(); closeToc(); R.toc = []; $('tocBtn').hidden = true;
   $('library').hidden = true; reader.hidden = false; setUi(true);
   $('title').classList.remove('open');
   $('title').textContent = item.parent && !item.single ? item.parent.title + '／' + item.title : item.title;
@@ -1507,11 +1527,12 @@ async function openBook(item, noPush) {
   if (R.src !== src) return;
   if (R.opt.crop) findCropBase();
   findWide(src);
+  loadToc(src);
 }
 function closeReader() {
   if (!R.open) return;
   R.open = false; R.back = null;
-  closeSearch(); closeMarks(); closeView(); updateChip();
+  closeSearch(); closeMarks(); closeToc(); closeView(); updateChip();
   releaseBook();
   pagesEl.replaceChildren();
   if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => { });
@@ -1537,7 +1558,7 @@ $('topBar').addEventListener('click', (e) => {
 });
 
 // ① 読み方の設定（たまに使うボタンをまとめた所）
-function openView() { closeSearch(); closeMarks(); $('viewPanel').hidden = false; $('viewBtn').classList.add('on'); }
+function openView() { closeSearch(); closeMarks(); closeToc(); $('viewPanel').hidden = false; $('viewBtn').classList.add('on'); }
 function closeView() { $('viewPanel').hidden = true; $('viewBtn').classList.remove('on'); }
 $('viewBtn').onclick = () => ($('viewPanel').hidden ? openView() : closeView());
 $('viewClose').onclick = closeView;
@@ -1625,7 +1646,7 @@ async function drawMarks(pg, vp, ctx, q) {
 
 const SR = { tok: 0, hits: [], q: '' };
 function openSearch() {
-  closeMarks(); closeView();
+  closeMarks(); closeToc(); closeView();
   $('searchPanel').hidden = false;
   setTimeout(() => $('searchInput').focus(), 50);
 }
@@ -1727,7 +1748,7 @@ function updateChip() {
   const q = R.src && R.src.query, back = R.back;
   chip.hidden = !R.open || (!q && back == null);
   if (chip.hidden) return;
-  $('chipText').textContent = q ? '🔍「' + ($('searchInput').value.trim() || q) + '」' : '🔖 しおりのページ';
+  $('chipText').textContent = q ? '🔍「' + ($('searchInput').value.trim() || q) + '」' : (R.jump === 'toc' ? '📑 目次で開いたページ' : '🔖 しおりのページ');
   $('chipBack').hidden = back == null;
   $('chipBack').textContent = '↩ 元のページ（' + ((back || 0) + 1) + '）へ';
   $('chipHere').hidden = back == null;
@@ -1753,7 +1774,7 @@ function updateMarkBtn() {
   $('markBtn').classList.toggle('on', on);
 }
 function openMarks() {
-  closeSearch(); closeView();
+  closeSearch(); closeView(); closeToc();
   $('markPanel').hidden = false;
   $('markMemo').value = '';
   renderMarks();
@@ -1782,7 +1803,7 @@ function renderMarks() {
     if (R.view.includes(m.p)) b.classList.add('here');
     b.onclick = () => {
       if (!R.view.includes(m.p) && R.back == null) R.back = R.pos;  // 飛ぶ前に読んでいたページを覚えておく
-      closeMarks(); setUi(false); show(m.p);
+      R.jump = 'mark'; closeMarks(); setUi(false); show(m.p);
     };
     const del = document.createElement('button'); del.className = 'btn del'; del.textContent = '外す';
     del.onclick = () => { saveMarks(marksOf().filter((x) => x.p !== m.p)); renderMarks(); updateMarkBtn(); };
@@ -1808,6 +1829,49 @@ $('markMemo').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') { e.preventDefault(); $('markAdd').click(); }
   else if (e.key === 'Escape') closeMarks();
 });
+
+// ---------------- v41：目次（PDF に入っている目次を出す。目次のない PDF ではボタンを出さない） ----------------
+function openToc() {
+  closeSearch(); closeView(); closeMarks();
+  $('tocPanel').hidden = false; $('tocBtn').classList.add('on');
+  renderToc();
+}
+function closeToc() {
+  $('tocPanel').hidden = true; $('tocBtn').classList.remove('on');
+}
+function renderToc() {
+  const list = $('tocList'); list.innerHTML = '';
+  const a = R.toc || [];
+  // いま読んでいるところ：いまのページより前で、いちばん後ろの項目
+  let cur = -1;
+  a.forEach((o, i) => { if (o.p != null && o.p <= Math.max(...R.view, R.pos)) cur = i; });
+  $('tocStatus').textContent = a.length + ' 項目（押すとそのページへ）';
+  a.forEach((o, i) => {
+    const b = document.createElement('button'); b.className = 'hit toc';
+    b.style.paddingLeft = (10 + Math.min(o.d, 4) * 16) + 'px';
+    const tx = document.createElement('span'); tx.className = 'ht'; tx.textContent = o.t;
+    const pn = document.createElement('span'); pn.className = 'hp'; pn.textContent = o.p != null ? (o.p + 1) + '' : '';
+    b.append(tx, pn);
+    if (i === cur) b.classList.add('here');
+    if (o.p == null) b.disabled = true;
+    else b.onclick = () => {
+      if (!R.view.includes(o.p) && R.back == null) R.back = R.pos;  // 飛ぶ前に読んでいたページを覚えておく
+      R.jump = 'toc'; closeToc(); setUi(false); show(o.p);
+    };
+    list.append(b);
+  });
+  const here = list.querySelector('.here'); if (here) here.scrollIntoView({ block: 'center' });
+}
+$('tocBtn').onclick = () => ($('tocPanel').hidden ? openToc() : closeToc());
+$('tocClose').onclick = closeToc;
+async function loadToc(src) {
+  if (!src.outline) return;
+  let a = [];
+  try { a = await src.outline(); } catch (e) { }
+  if (R.src !== src || !R.open) return;
+  R.toc = a;
+  $('tocBtn').hidden = !a.length;
+}
 
 // ---------------- 拡大と、指での操作 ----------------
 function applyZoom() {
@@ -1969,6 +2033,7 @@ document.addEventListener('keydown', (e) => {
   if (!R.open || !R.src || e.altKey || e.metaKey) return;
   if (!$('searchPanel').hidden) { if (e.key === 'Escape') { closeSearch(); e.preventDefault(); } return; }
   if (!$('markPanel').hidden) { if (e.key === 'Escape') { closeMarks(); e.preventDefault(); } return; }
+  if (!$('tocPanel').hidden) { if (e.key === 'Escape') { closeToc(); e.preventDefault(); } return; }
   if (!$('viewPanel').hidden && e.key === 'Escape') { closeView(); e.preventDefault(); return; }
   if (e.key === 'b' && !e.ctrlKey) { e.preventDefault(); openMarks(); return; }
   if (R.item.kind === 'pdf' && ((e.ctrlKey && e.key === 'f') || e.key === '/')) { e.preventDefault(); openSearch(); return; }
