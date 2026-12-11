@@ -1,7 +1,7 @@
 // BookViewer：漫画（JPEG の入った ZIP）と小説（PDF）を読む。Windows・Android・iPad のブラウザで動く（PWA）
 'use strict';
 
-const APP_VERSION = 'v42';  // 画面を直したら、sw.js の VERSION といっしょに上げる
+const APP_VERSION = 'v43';  // 画面を直したら、sw.js の VERSION といっしょに上げる
 
 const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 // 日本語の文字の読み方の表（CMap）と標準の字の形。これがないと、日本語の PDF から文字を取り出せないことがある
@@ -1588,7 +1588,7 @@ async function openBook(item, noPush) {
   $('title').classList.remove('open');
   $('title').textContent = item.parent && !item.single ? item.parent.title + '／' + item.title : item.title;
   $('searchBtn').hidden = item.kind !== 'pdf'; $('searchBtn').classList.remove('on');
-  $('tocBtn').hidden = true; R.toc = []; R.backWhy = ''; closeToc(); endSelect(); R.fitZ = 0; R.lay = null;
+  $('tocBtn').hidden = true; R.toc = []; R.tocOpen = null; R.backWhy = ''; closeToc(); endSelect(); R.fitZ = 0; R.lay = null;
   closeSearch(); $('searchInput').value = ''; $('searchList').innerHTML = ''; $('searchStatus').textContent = '';
   pagesEl.replaceChildren();
   $('loading').textContent = '読みこんでいます…'; $('loading').hidden = false;
@@ -1926,34 +1926,68 @@ $('markMemo').addEventListener('keydown', (e) => {
 });
 
 // ---------------- 目次（v41：PDF に元から入っている目次を出す。ない本ではボタンを出さない） ----------------
+// v43：フォルダのように開いたり閉じたりできる目次（Adobe Reader のしおりのような形）
+function tocTree() {
+  const t = R.toc;
+  if (t.parents) return;
+  const st = [];
+  t.parents = t.map((o, i) => { while (st.length && t[st[st.length - 1]].lv >= o.lv) st.pop(); const p = st.length ? st[st.length - 1] : -1; st.push(i); return p; });
+  t.kids = t.map((o, i) => t[i + 1] && t.parents[i + 1] === i);
+}
 function openToc() {
   if (!R.toc || !R.toc.length) return;
   closeSearch(); closeView(); closeMarks();
   $('tocPanel').hidden = false;
-  const list = $('tocList'); list.innerHTML = '';
-  // いま読んでいるところ：いまのページより前で、いちばん後ろの見出し
+  tocTree();
+  // いま読んでいるところ：いまのページより前で、いちばん後ろの見出し。そこまでの見出しを開いておく
   const last = Math.max(...R.view);
   let cur = -1;
   R.toc.forEach((o, i) => { if (o.p >= 0 && o.p <= last && (cur < 0 || o.p >= R.toc[cur].p)) cur = i; });
+  if (!R.tocOpen) R.tocOpen = new Set();
+  for (let a = cur >= 0 ? R.toc.parents[cur] : -1; a >= 0; a = R.toc.parents[a]) R.tocOpen.add(a);
+  R.tocCur = cur;
+  renderToc(true);
+  $('tocBtn').classList.add('on');
+}
+function renderToc(scroll) {
+  const t = R.toc, list = $('tocList'), cur = R.tocCur;
+  list.innerHTML = '';
+  const hasKids = t.kids.some(Boolean);
+  $('tocAll').hidden = !hasKids;
+  $('tocAll').textContent = t.some((o, i) => t.kids[i] && !R.tocOpen.has(i)) ? 'すべて開く' : 'すべて閉じる';
   let curEl = null;
-  R.toc.forEach((o, i) => {
+  const shown = (i) => { for (let a = t.parents[i]; a >= 0; a = t.parents[a]) if (!R.tocOpen.has(a)) return false; return true; };
+  t.forEach((o, i) => {
+    if (!shown(i)) return;
+    const row = document.createElement('div'); row.className = 'trow';
+    row.style.paddingLeft = (Math.min(o.lv, 6) * 18) + 'px';
+    const tw = document.createElement('button'); tw.className = 'twist';
+    if (t.kids[i]) {
+      const open = R.tocOpen.has(i);
+      tw.textContent = open ? '▼' : '▶';
+      tw.title = open ? '閉じる' : '開く';
+      tw.onclick = () => { open ? R.tocOpen.delete(i) : R.tocOpen.add(i); renderToc(false); };
+    } else tw.classList.add('none');
     const b = document.createElement('button'); b.className = 'hit';
-    b.style.paddingLeft = (4 + Math.min(o.lv, 6) * 16) + 'px';
     if (o.lv === 0) b.style.fontWeight = 'bold';
     const tx = document.createElement('span'); tx.className = 'ht'; tx.textContent = o.title;
     const pn = document.createElement('span'); pn.className = 'hp'; pn.textContent = o.p >= 0 ? (o.p + 1) + ' ページ' : '';
     b.append(tx, pn);
     if (o.p < 0) b.classList.add('nopage');
     if (i === cur) { b.classList.add('here'); curEl = b; }
-    b.onclick = () => {
-      if (o.p < 0) return;
-      jumpTo(o.p, 'toc');
-    };
-    list.append(b);
+    // 見出しを押すとそのページへ。ページのない見出しは、開く／閉じる
+    b.onclick = () => { if (o.p >= 0) jumpTo(o.p, 'toc'); else if (t.kids[i]) tw.click(); };
+    row.append(tw, b);
+    list.append(row);
   });
-  $('tocBtn').classList.add('on');
-  if (curEl) setTimeout(() => curEl.scrollIntoView({ block: 'center' }), 0);
+  if (scroll && curEl) setTimeout(() => curEl.scrollIntoView({ block: 'center' }), 0);
 }
+$('tocAll').onclick = () => {
+  tocTree();
+  const anyClosed = R.toc.some((o, i) => R.toc.kids[i] && !R.tocOpen.has(i));
+  R.tocOpen = new Set(anyClosed ? R.toc.map((o, i) => i).filter((i) => R.toc.kids[i]) : []);
+  renderToc(false);
+};
 function closeToc() {
   const wasOpen = !$('tocPanel').hidden;
   $('tocPanel').hidden = true; $('tocBtn').classList.remove('on');
