@@ -1,7 +1,7 @@
 // BookViewer：漫画（JPEG の入った ZIP）と小説（PDF）を読む。Windows・Android・iPad のブラウザで動く（PWA）
 'use strict';
 
-const APP_VERSION = 'v44';  // 画面を直したら、sw.js の VERSION といっしょに上げる
+const APP_VERSION = 'v45';  // 画面を直したら、sw.js の VERSION といっしょに上げる
 
 const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 // 日本語の文字の読み方の表（CMap）と標準の字の形。これがないと、日本語の PDF から文字を取り出せないことがある
@@ -542,6 +542,7 @@ async function showLibrary() {
     try { const c = await dbGet('covers', b.id); b.mtime = (c && c.stamp && +String(c.stamp).split(':')[1]) || 0; await dbPut('books', b.id, b); } catch (e) { }
   }
   const items = [...DIR.items, ...local];
+  LIB.items = items;  // 読んでいる本の「次の巻」を探すのに使う
   // v39：編集で付けた名前（bv_names = { 本のid: 名前 }）。もとの名前は orig にとっておく
   const names = loadJson('bv_names', {});
   for (const it of items) {
@@ -1517,10 +1518,10 @@ function fitScroll(forward) {
 function next() {
   if (fitScroll(true)) return;
   if (R.pos + R.view.length < R.src.count) { show(R.pos + R.view.length, keepZ(), 1); return; }
-  const nv = nextVolume();
+  const nv = nextVolume() || nextOnShelf();
   if (!nv) { toast('最後のページです'); return; }
   // 最後のページで、もう一度めくると次の巻へ（うっかり進まないように）
-  if (Date.now() - nextVolAsk < 3000) { nextVolAsk = 0; switchVolume(nv); return; }
+  if (Date.now() - nextVolAsk < 3000) { nextVolAsk = 0; if (nv.parent) switchVolume(nv); else switchShelfBook(nv); return; }
   nextVolAsk = Date.now();
   toast('最後のページです。もう一度めくると「' + nv.title + '」へ', 3000);
 }
@@ -1528,6 +1529,51 @@ function nextVolume() {
   if (!R.item || !R.item.parent || !SET.open) return null;
   const i = SET.vols.findIndex((v) => v.id === R.item.id);
   return i >= 0 && i + 1 < SET.vols.length ? SET.vols[i + 1] : null;
+}
+// 本棚に1冊ずつ入っている続きもの（「〇〇 1巻」「〇〇 2巻」…）：題名の最後の数字だけがちがう本を、同じシリーズとみる
+function seriesOf(title) {
+  const t = String(title || '').normalize('NFKC');
+  const m = t.match(/^(.*?)(\d+)(\D*)$/);
+  if (!m) return null;
+  const head = m[1].replace(/[\s_\-.#:・(（\[【「『]*(第|vol\.?|v|no\.?)?[\s_\-.#(（\[【]*$/i, '').replace(/\s+/g, '').toLowerCase();
+  return head ? { head, n: +m[2] } : null;
+}
+function nextOnShelf() {
+  if (!R.item || !LIB.items) return null;
+  const cur = R.item.parent ? R.item.parent : R.item;  // まとめの最後の巻を読み終えたら、まとめの次の本を探す
+  const s = seriesOf(cur.title);
+  if (!s) return null;
+  const place = (it) => (it.src === 'dir' ? 'd:' + (it.folder || '') : 'l:' + (folderOf(it) || ''));
+  let best = null, bestScore = null;
+  for (const it of LIB.items) {
+    if (it.id === cur.id) continue;
+    const o = seriesOf(it.title);
+    if (!o || o.head !== s.head || o.n <= s.n) continue;
+    const score = [o.n, place(it) === place(cur) ? 0 : 1];  // 番号の近いもの、同じフォルダのものを先に
+    if (!best || score[0] < bestScore[0] || (score[0] === bestScore[0] && score[1] < bestScore[1])) { best = it; bestScore = score; }
+  }
+  return best;
+}
+// 本棚の次の本へ切りかえる（読む画面のまま）
+async function switchShelfBook(it) {
+  let vols = null;
+  if (it.kind === 'zip') {
+    let zip = null;
+    try { zip = await openZip(await getBookFile(it)); } catch (e) { }
+    if (zip && window.LISTEN && await LISTEN.bookManifest(zip)) { toast('「' + it.title + '」は🎧の本なので、本棚から開いてください', 3000); return; }
+    try { if (zip) vols = zipVolumes(zip); } catch (e) { }
+  }
+  releaseBook();
+  if (vols && vols.length > 1) {  // 次の本が何巻かのまとめ：その1巻目を開く（もどると巻の一覧）
+    SET.item = it; SET.open = true;
+    SET.vols = vols.map((e) => ({ id: it.id + '#' + e.name, title: baseName(e.name), entry: e.name, kind: kindOf(e.name),
+      parent: it, src: it.src, handle: it.handle }));
+    history.pushState({ reader: 1 }, '');
+    openBook(SET.vols[0], true);
+    return;
+  }
+  SET.open = false;
+  openBook(vols && vols.length === 1 ? singleInner(it, vols[0]) : it, true);
 }
 function releaseBook() {
   R.token++;
