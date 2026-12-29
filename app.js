@@ -1,7 +1,7 @@
 // BookViewer：漫画（JPEG の入った ZIP）と小説（PDF）を読む。Windows・Android・iPad のブラウザで動く（PWA）
 'use strict';
 
-const APP_VERSION = 'v46';  // 画面を直したら、sw.js の VERSION といっしょに上げる
+const APP_VERSION = 'v47';  // 画面を直したら、sw.js の VERSION といっしょに上げる
 
 const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 // 日本語の文字の読み方の表（CMap）と標準の字の形。これがないと、日本語の PDF から文字を取り出せないことがある
@@ -477,7 +477,33 @@ async function scanDir() {
     dirBar('📁「' + h.name + '」が読めませんでした（' + errText(e) + '）。「フォルダを選ぶ」で選びなおしてください', false);
   }
   await showLibrary();
+  resumeLast();  // フォルダの本を読みかけで終えていたら、許したあとに開く
 }
+// ---------------- v47：前回、本を開いたまま終えたら、次の起動でその本（読んでいたページ）を開く ----------------
+const RESUME = { last: loadJson('bv_last', null) };
+async function resumeLast() {
+  if (document.readyState === 'loading') await new Promise((r) => document.addEventListener('DOMContentLoaded', r, { once: true }));  // 🎧 の部品（listen.js）を待つ
+  const last = RESUME.last;
+  if (!last || R.open || SET.open || (window.LISTEN && LISTEN.isOpen())) return;
+  const it = (LIB.items || []).find((x) => x.id === last.id);
+  if (!it) {
+    if (String(last.id).startsWith('dir:') && DIR.handle && !DIR.items.length) return;  // フォルダの読む許可待ち：「読みこむ」のあとで開く
+    RESUME.last = null; removeKey('bv_last'); return;  // 本がもうない
+  }
+  RESUME.last = null;
+  if (last.entry && it.kind === 'zip') {  // 何巻かのまとめの中の1巻
+    try {
+      const vols = zipVolumes(await openZip(await getBookFile(it)));
+      if (vols && vols.length > 1 && vols.some((e) => e.name === last.entry)) {
+        showSet(it, vols);  // もどると巻の一覧
+        openBook(SET.vols.find((v) => v.entry === last.entry));
+        return;
+      }
+    } catch (e) { }
+  }
+  openItem(it);
+}
+
 async function initDir() {
   if (!canPickDir) return;
   $('pickDir').hidden = false;
@@ -906,7 +932,7 @@ async function openItem(it) {
     try { zip = await openZip(await getBookFile(it)); } catch (e) { }
     // BookPlayer の本は、音声に合わせて文字を追う「聞く」画面で開く
     const m = zip && window.LISTEN ? await LISTEN.bookManifest(zip) : null;
-    if (m) { LISTEN.open(it, zip, m); return; }
+    if (m) { RESUME.last = null; saveJson('bv_last', { id: it.id }); LISTEN.open(it, zip, m); return; }
     try { if (zip) vols = zipVolumes(zip); } catch (e) { }
     if (vols && vols.length === 1) { openBook(singleInner(it, vols[0])); return; }
     if (vols) { showSet(it, vols); return; }
@@ -1640,6 +1666,9 @@ async function openBook(item, noPush) {
   $('loading').textContent = '読みこんでいます…'; $('loading').hidden = false;
   if (!noPush) history.pushState({ reader: 1 }, '');
   keepAwake();
+  // v47：いま開いている本を覚えておく（本棚にもどらずに終えたら、次の起動でこの本を開く）
+  RESUME.last = null;
+  saveJson('bv_last', item.parent && !item.single ? { id: item.parent.id, entry: item.entry } : { id: item.id });
   if (item.parent && !item.single) saveJson('bv_pos_' + item.parent.id, { vol: item.entry, t: Date.now() });  // まとめの中で、どの巻を読んでいるか
   $('setView').hidden = true;
   const tok = ++R.token;
@@ -1668,6 +1697,7 @@ async function openBook(item, noPush) {
 function closeReader() {
   if (!R.open) return;
   R.open = false; R.back = null;
+  removeKey('bv_last');  // 本棚にもどった：次の起動は本棚から
   closeSearch(); closeMarks(); closeToc(); closeView(); endSelect(); updateChip();
   releaseBook();
   pagesEl.replaceChildren();
@@ -1680,6 +1710,7 @@ function closeReader() {
 window.addEventListener('popstate', () => {
   if (window.LISTEN && LISTEN.isOpen()) {
     LISTEN.close();
+    removeKey('bv_last');
     if (pendingReload) { location.reload(); return; }
     $('library').hidden = false; showLibrary();
   } else if (R.open) closeReader();
@@ -2435,4 +2466,5 @@ checkDesktopMode();
 (async () => {
   await initDir();
   if (!DIR.items.length) await showLibrary();
+  resumeLast();
 })();
