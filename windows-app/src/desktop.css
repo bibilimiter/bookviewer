@@ -46,3 +46,9 @@ body.bv-win #library > :not(#xp), body.bv-win #addFab, body.bv-win #desktopWarn 
 /* 読む画面：窓のときは上下のボタンを出したままにして、ページはその間に出す */
 body.bv-win:not(.bv-fs) #reader #stage { top: var(--bvTop, 56px); bottom: var(--bvBot, 56px); }
 body.bv-win:not(.bv-fs) #reader .overlay { transition: none; }
+
+/* 下のページ移動バーに出す、ページの小さな絵 */
+#bvPreview { position: fixed; z-index: 30; padding: 6px; border-radius: 8px; background: rgba(17,24,39,.96); border: 1px solid #4b5563; box-shadow: 0 6px 20px rgba(0,0,0,.5); pointer-events: none; }
+#bvPreview .bvpv-img { height: 220px; display: flex; align-items: center; justify-content: center; background: #1f2937; border-radius: 4px; overflow: hidden; }
+#bvPreview .bvpv-img canvas { height: 220px; width: auto; display: block; }
+#bvPreview .bvpv-no { text-align: center; color: #e5e7eb; font-size: 13px; margin-top: 4px; }

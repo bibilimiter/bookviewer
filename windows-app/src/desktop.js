@@ -357,6 +357,90 @@
     else if (!reader.classList.contains('hideui') && !panelsOpen()) baseSetUi(false);
   });
 
+  // ---------- 下のページ移動バー：カーソルを当てると、そのページの小さな絵とページ番号を出す ----------
+  const slider = $('slider');
+  const pv = document.createElement('div');
+  pv.id = 'bvPreview'; pv.hidden = true;
+  pv.innerHTML = '<div class="bvpv-img"></div><div class="bvpv-no"></div>';
+  reader.append(pv);
+  const PV_H = 220;  // 絵の高さ（画面の点）
+  const pvCache = new Map();  // ページ → 小さな絵（canvas）
+  let pvSrc = null, pvTok = 0, pvTimer = 0, pvPage = -1;
+  async function makePreview(src, i) {
+    const dpr = window.devicePixelRatio || 1;
+    const pg = await src.load(i);
+    try {
+      const h = Math.round(PV_H * dpr), w = Math.max(1, Math.round(h * pg.w / pg.h));
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      if (pg.page) {  // PDF：小さく描く
+        const vp = pg.page.getViewport({ scale: h / pg.h });
+        await pg.page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+      } else {  // 漫画：画像を小さくする
+        if (pg.el.decode) await pg.el.decode().catch(() => { });
+        c.getContext('2d').drawImage(pg.el, 0, 0, w, h);
+      }
+      return c;
+    } finally {
+      if (pg.page) { if (pg.job) pg.job.cancel(); pg.el.width = pg.el.height = 0; }  // PDF のページそのものは、読む画面でも使うので片づけない
+      else pg.free();
+    }
+  }
+  function pageAtX(x) {
+    const r = slider.getBoundingClientRect();
+    const min = +slider.min || 1, max = +slider.max || 1;
+    const pad = 8;  // つまみの半分
+    let f = (x - r.left - pad) / Math.max(1, r.width - pad * 2);
+    f = Math.max(0, Math.min(1, f));
+    if (slider.classList.contains('rtl')) f = 1 - f;
+    return Math.round(min + f * (max - min)) - 1;  // 0 から
+  }
+  function xOfPage(i) {
+    const r = slider.getBoundingClientRect();
+    const min = +slider.min || 1, max = +slider.max || 1;
+    let f = max > min ? (i + 1 - min) / (max - min) : 0;
+    if (slider.classList.contains('rtl')) f = 1 - f;
+    return r.left + 8 + f * (r.width - 16);
+  }
+  function showPreview(i, x) {
+    if (!R.open || !R.src) return;
+    if (pvSrc !== R.src) { pvCache.clear(); pvSrc = R.src; }
+    i = Math.max(0, Math.min(R.src.count - 1, i));
+    pv.hidden = false;
+    pv.querySelector('.bvpv-no').textContent = (i + 1) + ' / ' + R.src.count;
+    const box = pv.querySelector('.bvpv-img');
+    box.style.filter = getComputedStyle($('pages')).filter;  // 夜用の色などは、読む画面と同じに
+    const place = () => {
+      const w = pv.offsetWidth;
+      pv.style.left = Math.max(6, Math.min(window.innerWidth - w - 6, x - w / 2)) + 'px';
+      pv.style.bottom = (window.innerHeight - $('bottomBar').getBoundingClientRect().top + 8) + 'px';
+    };
+    if (pvPage === i && box.firstChild) { place(); return; }
+    pvPage = i;
+    const c = pvCache.get(i);
+    if (c) { box.replaceChildren(c); place(); return; }
+    box.replaceChildren(); box.style.width = Math.round(PV_H * 0.7) + 'px';
+    place();
+    const tok = ++pvTok, src = R.src;
+    clearTimeout(pvTimer);
+    pvTimer = setTimeout(async () => {
+      try {
+        const cv = await makePreview(src, i);
+        if (src !== pvSrc) return;
+        pvCache.set(i, cv);
+        if (pvCache.size > 80) pvCache.delete(pvCache.keys().next().value);
+        if (tok !== pvTok || pv.hidden) return;
+        box.style.width = ''; box.replaceChildren(cv); place();
+      } catch (e) { }
+    }, 60);
+  }
+  function hidePreview() { pv.hidden = true; pvPage = -1; clearTimeout(pvTimer); pvTok++; }
+  slider.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') showPreview(pageAtX(e.clientX), e.clientX); });
+  slider.addEventListener('pointerleave', () => { if (!slider.matches(':active')) hidePreview(); });
+  slider.addEventListener('input', () => { const i = +slider.value - 1; showPreview(i, xOfPage(i)); });
+  slider.addEventListener('change', () => setTimeout(() => { if (!slider.matches(':hover')) hidePreview(); }, 0));
+  new MutationObserver(() => { if (reader.hidden || reader.classList.contains('hideui')) hidePreview(); }).observe(reader, { attributes: true, attributeFilter: ['hidden', 'class'] });
+
   // ---------- はじめに ----------
   (async () => {
     X.places = await D.places();
