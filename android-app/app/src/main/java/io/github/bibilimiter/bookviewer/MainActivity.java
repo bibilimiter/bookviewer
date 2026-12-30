@@ -343,16 +343,31 @@ public class MainActivity extends Activity {
         }
         start = Math.max(0, Math.min(start, o.size));
         end = Math.max(start, Math.min(end, o.size));
-        try {
-            byte[] data = readRange(tok, start, end);
-            h.put("Accept-Ranges", "bytes");
-            h.put("Content-Length", String.valueOf(data.length));
-            h.put("Cache-Control", "no-store");
-            if (part) h.put("Content-Range", "bytes " + start + "-" + (end - 1) + "/" + o.size);
-            return new WebResourceResponse("application/octet-stream", null, part ? 206 : 200, part ? "Partial Content" : "OK", h, new ByteArrayInputStream(data));
-        } catch (IOException e) {
-            return new WebResourceResponse("text/plain", "utf-8", 500, "Error", h, new ByteArrayInputStream(new byte[0]));
+        h.put("Accept-Ranges", "bytes");
+        h.put("Content-Length", String.valueOf(end - start));
+        h.put("Cache-Control", "no-store");
+        if (part) h.put("Content-Range", "bytes " + start + "-" + (end - 1) + "/" + o.size);
+        // 丸ごと読みこまず、少しずつ渡す（大きい本を本棚に取りこむときも、アプリの記憶を使いすぎない）
+        return new WebResourceResponse("application/octet-stream", null, part ? 206 : 200, part ? "Partial Content" : "OK", h, new RangeStream(o.ch, start, end));
+    }
+
+    // ファイルの start から end（含まない）までを順に読む
+    static class RangeStream extends InputStream {
+        final FileChannel ch; long pos; final long end;
+        RangeStream(FileChannel ch, long start, long end) { this.ch = ch; this.pos = start; this.end = end; }
+        @Override public int read() throws IOException {
+            byte[] b = new byte[1];
+            return read(b, 0, 1) <= 0 ? -1 : (b[0] & 0xff);
         }
+        @Override public int read(byte[] b, int off, int len) throws IOException {
+            if (pos >= end) return -1;
+            int n = (int) Math.min(len, end - pos);
+            int got = ch.read(ByteBuffer.wrap(b, off, n), pos);
+            if (got <= 0) return -1;
+            pos += got;
+            return got;
+        }
+        @Override public int available() { return (int) Math.min(Integer.MAX_VALUE, end - pos); }
     }
 
     static String mimeOf(String path) {
