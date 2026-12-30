@@ -20,4 +20,8 @@ contextBridge.exposeInMainWorld('bvDesktop', {
   launchFile: () => launch,
   readFile: (p) => ipcRenderer.invoke('bv:read', p),
   info: () => ipcRenderer.sendSync('bv:info'),
+  places: () => ipcRenderer.invoke('bv:places'),
+  list: (d) => ipcRenderer.invoke('bv:list', d),
+  exists: (f) => ipcRenderer.invoke('bv:exists', f),
+  showInFolder: (f) => ipcRenderer.send('bv:showInFolder', f),
 });

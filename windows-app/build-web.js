@@ -15,7 +15,7 @@ fs.mkdirSync(path.join(OUT, 'lib'), { recursive: true });
 const copy = (rel) => fs.cpSync(path.join(ROOT, rel), path.join(OUT, rel), { recursive: true });
 ['style.css', 'listen.js', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'manifest.webmanifest', 'cmaps', 'standard_fonts'].forEach(copy);
 for (const f of ['pdf.min.js', 'pdf.worker.min.js']) fs.copyFileSync(path.join(PDFJS, f), path.join(OUT, 'lib', f));
-fs.copyFileSync(path.join(__dirname, 'src', 'desktop.js'), path.join(OUT, 'desktop.js'));
+for (const f of ['desktop.js', 'desktop.css']) fs.copyFileSync(path.join(__dirname, 'src', f), path.join(OUT, f));
 
 const must = (text, from, file) => { if (!text.includes(from)) throw new Error(file + ' に「' + from + '」がありません。今のアプリの作りが変わったので build-web.js を直してください'); };
 
@@ -23,7 +23,9 @@ const must = (text, from, file) => { if (!text.includes(from)) throw new Error(f
 let html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 must(html, CDN + 'pdf.min.js', 'index.html');
 must(html, '<script src="listen.js"></script>', 'index.html');
+must(html, '<link rel="stylesheet" href="style.css">', 'index.html');
 html = html.split(CDN + 'pdf.min.js').join('lib/pdf.min.js')
+  .replace('<link rel="stylesheet" href="style.css">', '<link rel="stylesheet" href="style.css">\n<link rel="stylesheet" href="desktop.css">')
   .replace('<script src="listen.js"></script>', '<script src="listen.js"></script>\n<script src="desktop.js"></script>');
 fs.writeFileSync(path.join(OUT, 'index.html'), html);
 

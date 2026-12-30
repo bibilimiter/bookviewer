@@ -171,4 +171,43 @@ ipcMain.handle('bv:read', async (e, f) => {
 });
 ipcMain.on('bv:info', (e) => { e.returnValue = { version: app.getVersion() }; });
 
+// ---- 本を選ぶ画面（エクスプローラー風）のための、フォルダの中身とドライブ ----
+const SKIP = /^(\$|\.)|^(System Volume Information|desktop\.ini|thumbs\.db|pagefile\.sys|hiberfil\.sys|swapfile\.sys|DumpStack\.log(\.tmp)?)$/i;
+ipcMain.handle('bv:places', async () => {
+  const p = (n) => { try { return app.getPath(n); } catch (e) { return null; } };
+  let drives = [];
+  if (process.platform === 'win32') {
+    const L = 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+    const ok = await Promise.all(L.map((l) => fs.promises.access(l + ':\\').then(() => true, () => false)));
+    drives = L.filter((l, i) => ok[i]).map((l) => l + ':\\');
+  } else drives = ['/'];
+  return { sep: path.sep, home: p('home'), desktop: p('desktop'), documents: p('documents'), downloads: p('downloads'), drives };
+});
+ipcMain.handle('bv:list', async (e, dir) => {
+  try {
+    const ents = await fs.promises.readdir(dir, { withFileTypes: true });
+    const out = [];
+    const want = ents.filter((d) => !SKIP.test(d.name) && (d.isDirectory() || (d.isFile() && BOOK_RE.test(d.name)) || d.isSymbolicLink()));
+    // 大きさと日付（まとめて調べる）
+    let i = 0;
+    const work = async () => {
+      while (i < want.length) {
+        const d = want[i++];
+        const full = path.join(dir, d.name);
+        try {
+          const st = await fs.promises.stat(full);
+          if (st.isDirectory()) out.push({ name: d.name, dir: true, mtime: st.mtimeMs });
+          else if (st.isFile() && BOOK_RE.test(d.name)) out.push({ name: d.name, dir: false, size: st.size, mtime: st.mtimeMs });
+        } catch (err) { }
+      }
+    };
+    await Promise.all(Array.from({ length: 16 }, work));
+    return { ok: true, path: dir, entries: out };
+  } catch (err) {
+    return { ok: false, path: dir, error: err.code === 'EPERM' || err.code === 'EACCES' ? 'このフォルダは開けません（見る許可がありません）' : err.code === 'ENOENT' ? 'このフォルダは見つかりません' : String(err.message || err) };
+  }
+});
+ipcMain.handle('bv:exists', async (e, f) => { try { await fs.promises.access(f); return true; } catch (err) { return false; } });
+ipcMain.on('bv:showInFolder', (e, f) => { try { shell.showItemInFolder(f); } catch (err) { } });
+
 app.on('window-all-closed', () => app.quit());

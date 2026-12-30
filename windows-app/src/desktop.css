@@ -1,0 +1,44 @@
+/* BookViewer Windows版：本を選ぶ画面（エクスプローラー風）。今のアプリの本棚は隠す */
+body.bv-win #library > :not(#xp), body.bv-win #addFab, body.bv-win #desktopWarn { display: none !important; }
+#xp { position: fixed; inset: 0; display: flex; flex-direction: column; background: #111827; color: #e5e7eb; font-size: 14px; user-select: none; }
+.xp-bar { display: flex; align-items: center; gap: 6px; padding: 8px 10px; background: #1f2937; border-bottom: 1px solid #374151; }
+.xp-btn { min-width: 34px; height: 32px; border: 0; border-radius: 6px; background: #374151; color: #e5e7eb; font-size: 16px; cursor: pointer; }
+.xp-btn:hover:not(:disabled) { background: #4b5563; }
+.xp-btn:disabled { opacity: .35; cursor: default; }
+.xp-path, .xp-pathin { flex: 1; min-width: 0; height: 32px; box-sizing: border-box; border-radius: 6px; background: #111827; border: 1px solid #374151; color: #e5e7eb; font-size: 14px; }
+.xp-path { display: flex; align-items: center; padding: 0 8px; overflow: hidden; white-space: nowrap; cursor: text; }
+.xp-pathin { padding: 0 8px; outline: none; border-color: #3b82f6; }
+.xp-crumb { padding: 3px 6px; border-radius: 4px; cursor: pointer; flex-shrink: 0; }
+.xp-crumb:hover { background: #374151; }
+.xp-gt { color: #6b7280; padding: 0 2px; flex-shrink: 0; }
+.xp-q { width: 200px; height: 32px; box-sizing: border-box; border-radius: 6px; border: 1px solid #374151; background: #111827; color: #e5e7eb; padding: 0 8px; font-size: 14px; }
+.xp-body { flex: 1; display: flex; min-height: 0; }
+.xp-side { width: 230px; flex-shrink: 0; overflow-y: auto; padding: 6px 0 16px; background: #161f2e; border-right: 1px solid #374151; }
+.xp-st { padding: 12px 14px 4px; font-size: 12px; color: #9ca3af; }
+.xp-si { display: flex; align-items: center; padding: 5px 14px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.xp-si:hover { background: #253045; }
+.xp-si.on { background: #1e3a5f; }
+.xp-ic { width: 22px; flex-shrink: 0; text-align: center; margin-right: 6px; }
+.xp-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.xp-head, .xp-row { display: grid; grid-template-columns: minmax(200px, 1fr) 190px 140px 80px; gap: 10px; padding: 0 14px; align-items: center; }
+.xp-head { height: 30px; font-size: 12px; color: #9ca3af; border-bottom: 1px solid #374151; }
+.xp-head span { cursor: pointer; }
+.xp-head span:hover { color: #e5e7eb; }
+.xp-head span.on::after { content: ' ' attr(data-d); font-size: 10px; }
+.xp-list { flex: 1; overflow-y: auto; outline: none; padding-bottom: 20px; }
+.xp-row { height: 32px; cursor: default; border-radius: 4px; margin: 0 4px; }
+.xp-row > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.xp-row:hover { background: #1f2a3c; }
+.xp-row.sel { background: #1e3a5f; }
+.xp-list:focus .xp-row.sel { background: #24508a; }
+.xp-name { display: flex; align-items: center; }
+.xp-row > span:nth-child(3), .xp-num { color: #9ca3af; font-size: 13px; }
+.xp-num { text-align: right; }
+.xp-pos { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #9ca3af; }
+.xp-row.done .xp-pos { color: #34d399; }
+.xp-bar2 { width: 50px; height: 4px; border-radius: 2px; background: #374151; flex-shrink: 0; overflow: hidden; }
+.xp-bar2 i { display: block; height: 100%; background: #3b82f6; }
+.xp-row.done .xp-bar2 i { background: #34d399; }
+.xp-empty { padding: 30px; color: #9ca3af; }
+.xp-status { height: 26px; line-height: 26px; padding: 0 12px; font-size: 12px; color: #9ca3af; background: #1f2937; border-top: 1px solid #374151; white-space: nowrap; overflow: hidden; }
+@media (max-width: 760px) { .xp-head, .xp-row { grid-template-columns: 1fr 120px; } .xp-head span:nth-child(n+3), .xp-row > span:nth-child(n+3) { display: none; } .xp-side { width: 170px; } .xp-q { width: 120px; } }

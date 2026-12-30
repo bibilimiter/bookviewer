@@ -3,9 +3,9 @@
 今のブラウザ版（リポジトリの一番上の index.html・app.js など）を、Windows で単独で動くアプリにしたものです（Electron）。
 ブラウザ版のファイルは書きかえません。`build-web.js` が写して、写したものだけを直します（pdf.js をアプリの中から読む、`desktop.js` を足す）。
 
-- 起動時の「読みこむ」・フォルダの許可なし（`src/main.js` の setPermissionCheckHandler で、自分で選んだフォルダを読むのを許す）
+- 本棚のかわりに、エクスプローラー風の本を選ぶ画面（`src/desktop.js`・`src/desktop.css`。フォルダの中身は main.js の bv:list で読む）。本の id は `file:<フルパス>`
 - 本を開いたまま閉じたら、次の起動でそのページ（ブラウザ版 v47 の bv_last をそのまま使う）
-- エクスプローラーでダブルクリックした PDF・ZIP・CBZ を開く（`src/preload.js`・`src/desktop.js`）。本棚のフォルダの中の本なら本棚の本として開く
+- エクスプローラーでダブルクリックした PDF・ZIP・CBZ を開く（`src/preload.js`・`src/desktop.js`）
 - 起動すると、この人の「プログラムから開く」に BookViewer を登録（HKCU、管理者不要）。はじめての起動でスタートメニューとデスクトップにショートカット
 
 ## 作り方

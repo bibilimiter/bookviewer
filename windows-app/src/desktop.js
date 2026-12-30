@@ -1,40 +1,267 @@
 // BookViewer Windows版だけで動く部分（今のアプリの app.js のあとに読む）
-// ・ダブルクリックで開いた本を開く（本のフォルダの中の本なら、本棚の本として開くので、読んだ位置・しおりも同じ）
+// ・本棚のかわりに、エクスプローラーのような「本を選ぶ画面」を出す（左：よく使う場所・ドライブ・最近の本、右：フォルダの中身）
+// ・ダブルクリックで開いた本を開く
 'use strict';
 (() => {
   const D = window.bvDesktop;
   if (!D) return;
   const info = D.info();
+  document.body.classList.add('bv-win');
 
-  // 本棚の下の版の表示に「Windows版」を足す
+  // 版の表示に「Windows版」を足す
   const baseVer = updateVer;
   window.updateVer = function () { baseVer(); $('ver').textContent += '（Windows版 ' + info.version + '）'; };
   updateVer();
 
-  const f = D.launchFile();
-  if (!f) return;
-  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const PC = '';  // 「PC」（ドライブの一覧）
+  const X = {
+    places: null, sep: '\\', cur: null, list: [], sel: null, back: [], fwd: [], q: '',
+    sort: loadJson('bv_win_sort', { k: 'name', d: 1 }),
+    favs: loadJson('bv_win_favs', []),
+    recent: loadJson('bv_win_recent', []),
+    token: 0,
+  };
 
-  (async () => {
-    // 本棚ができるのを待つ（本のフォルダがあれば、その中を見終わるまで）
-    const t0 = Date.now();
-    while (!LIB.items && Date.now() - t0 < 30000) await wait(100);
-    if (R.open || SET.open || (window.LISTEN && LISTEN.isOpen())) return;
+  // ---------- 場所の名前の計算 ----------
+  const isRoot = (p) => (X.sep === '\\' ? /^[A-Za-z]:\\?$/.test(p) : p === '/');
+  const join = (dir, name) => (dir.endsWith(X.sep) ? dir + name : dir + X.sep + name);
+  function parentOf(p) {
+    if (p === PC || p == null) return null;
+    if (isRoot(p)) return PC;
+    const i = p.replace(/[\\/]+$/, '').lastIndexOf(X.sep);
+    if (i < 0) return PC;
+    const up = p.slice(0, i);
+    return X.sep === '\\' ? (/^[A-Za-z]:$/.test(up) ? up + '\\' : up) : (up || '/');
+  }
+  const nameOf = (p) => (p === PC ? 'PC' : isRoot(p) ? (X.sep === '\\' ? p.slice(0, 2) : '/') : p.replace(/[\\/]+$/, '').split(X.sep).pop());
+  const dateText = (t) => { if (!t) return ''; const d = new Date(t); const z = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '/' + z(d.getMonth() + 1) + '/' + z(d.getDate()) + ' ' + z(d.getHours()) + ':' + z(d.getMinutes()); };
+  const sizeText = (n) => (n == null ? '' : n >= 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : n >= 1048576 ? Math.round(n / 1048576) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
 
-    // 本のフォルダの中の本か調べる（同じなら本棚の本として開く）
-    const full = f.path.replace(/\\/g, '/').toLowerCase();
-    let it = null;
-    if (DIR.handle) {
-      const root = ('/' + DIR.handle.name + '/').toLowerCase();
-      it = DIR.items.find((x) => full.endsWith(root + x.id.slice(4).toLowerCase())) || null;
-    }
-    if (!it) {
-      const type = /\.pdf$/i.test(f.name) ? 'application/pdf' : 'application/zip';
-      it = {
-        id: 'file:' + f.path, src: 'dir', title: baseName(f.name), folder: '', kind: kindOf(f.name), size: f.size, mtime: f.mtime,
-        handle: { kind: 'file', name: f.name, getFile: async () => new File([await D.readFile(f.path)], f.name, { type, lastModified: f.mtime }) },
-      };
-    }
+  // 本のファイルを、今のアプリの「本」の形にする（読んだ位置などは、ファイルの場所ごとに覚える）
+  function bookItem(full, name, size, mtime, dir) {
+    const type = /\.pdf$/i.test(name) ? 'application/pdf' : 'application/zip';
+    return {
+      id: 'file:' + full, src: 'dir', title: baseName(name), folder: dir, kind: kindOf(name), size, mtime, path: full,
+      handle: { kind: 'file', name, getFile: async () => new File([await D.readFile(full)], name, { type, lastModified: mtime }) },
+    };
+  }
+
+  // ---------- 画面を作る ----------
+  const lib = $('library');
+  const xp = document.createElement('div');
+  xp.id = 'xp';
+  xp.innerHTML = `
+    <div class="xp-bar">
+      <button class="xp-btn" id="xpBack" title="もどる（Alt＋←）">←</button>
+      <button class="xp-btn" id="xpFwd" title="進む（Alt＋→）">→</button>
+      <button class="xp-btn" id="xpUp" title="一つ上のフォルダ（Backspace）">↑</button>
+      <div class="xp-path" id="xpPath" title="ここを押すと、場所を打ちこめます（Ctrl＋L）"></div>
+      <input class="xp-pathin" id="xpPathIn" hidden spellcheck="false">
+      <button class="xp-btn" id="xpFav" title="よく使う場所に入れる・はずす">☆</button>
+      <input class="xp-q" id="xpQ" type="search" placeholder="🔍 この中で探す" autocomplete="off">
+    </div>
+    <div class="xp-body">
+      <nav class="xp-side" id="xpSide"></nav>
+      <div class="xp-main">
+        <div class="xp-head" id="xpHead">
+          <span data-k="name">名前</span><span data-k="pos">読んだところ</span><span data-k="date">更新日時</span><span data-k="size">サイズ</span>
+        </div>
+        <div class="xp-list" id="xpList" tabindex="0"></div>
+      </div>
+    </div>
+    <div class="xp-status" id="xpStatus"></div>`;
+  lib.prepend(xp);
+  const listEl = xp.querySelector('#xpList');
+
+  // ---------- 左の欄 ----------
+  function renderSide() {
+    const P = X.places || {};
+    const sec = (title, rows) => (rows.length ? '<div class="xp-st">' + title + '</div>' + rows.join('') : '');
+    const row = (p, icon, label, cls) => `<div class="xp-si${cls ? ' ' + cls : ''}${X.cur === p ? ' on' : ''}" data-go="${esc(p)}" title="${esc(p || 'PC')}"><span class="xp-ic">${icon}</span>${esc(label)}</div>`;
+    const quick = [['desktop', '🖥️', 'デスクトップ'], ['documents', '📄', 'ドキュメント'], ['downloads', '⬇️', 'ダウンロード']]
+      .filter(([k]) => P[k]).map(([k, i, l]) => row(P[k], i, l));
+    const favs = X.favs.map((p) => row(p, '⭐', nameOf(p)));
+    const drives = [row(PC, '💻', 'PC')].concat((P.drives || []).map((d) => row(d, '💽', X.sep === '\\' ? 'ドライブ (' + d.slice(0, 2) + ')' : d)));
+    const rec = X.recent.slice(0, 12).map((r) => `<div class="xp-si xp-rec" data-open="${esc(r.p)}" title="${esc(r.p)}"><span class="xp-ic">${/\.pdf$/i.test(r.p) ? '📕' : '📗'}</span>${esc(baseName(r.p.split(/[\\/]/).pop()))}</div>`);
+    $('xpSide').innerHTML = sec('よく使う場所', quick.concat(favs)) + sec('PC', drives) + sec('最近読んだ本', rec);
+  }
+  $('xpSide').addEventListener('click', (e) => {
+    const g = e.target.closest('[data-go]'); if (g) { go(g.dataset.go); return; }
+    const o = e.target.closest('[data-open]'); if (o) openPath(o.dataset.open);
+  });
+
+  // ---------- 右の欄（フォルダの中身） ----------
+  async function go(p, how) {
+    if (p == null) return;
+    if (how !== 'hist' && X.cur != null && p !== X.cur) { X.back.push(X.cur); X.fwd = []; }
+    const tok = ++X.token;
+    X.cur = p; X.q = ''; $('xpQ').value = '';
+    if (how !== 'keep') X.sel = null;
+    saveJson('bv_win_dir', p);
+    renderPath();
+    renderSide();
+    let res;
+    if (p === PC) res = { ok: true, entries: (X.places.drives || []).map((d) => ({ name: d, dir: true, drive: true })) };
+    else { $('xpStatus').textContent = '読みこんでいます…'; res = await D.list(p); }
+    if (tok !== X.token) return;
+    if (!res.ok) { X.list = []; renderList(res.error); return; }
+    X.list = res.entries.map((e) => (e.dir ? { ...e, full: e.drive ? e.name : join(p, e.name) }
+      : { ...e, full: join(p, e.name), item: bookItem(join(p, e.name), e.name, e.size, e.mtime, p) }));
+    // 続きの巻（〇〇 2巻 など）を、同じフォルダの中から探せるようにする
+    LIB.items = X.list.filter((e) => e.item).map((e) => e.item);
+    renderList();
+  }
+  function sorted() {
+    const { k, d } = X.sort;
+    const q = normTitle(X.q);
+    const rows = X.list.filter((e) => !q || normTitle(e.name).includes(q));
+    const posT = (e) => (e.item ? loadJson('bv_pos_' + e.item.id, {}).t || 0 : 0);
+    const cmp = (a, b) => {
+      if (a.dir !== b.dir) return a.dir ? -1 : 1;  // フォルダが先
+      let r = 0;
+      if (k === 'date') r = (a.mtime || 0) - (b.mtime || 0);
+      else if (k === 'size') r = (a.size || 0) - (b.size || 0);
+      else if (k === 'pos') r = posT(a) - posT(b);
+      return (r * d) || collator.compare(a.name, b.name) * (k === 'name' ? d : 1);
+    };
+    return rows.sort(cmp);
+  }
+  function renderList(err) {
+    X.rows = err ? [] : sorted();
+    xp.querySelectorAll('#xpHead span').forEach((s) => { s.classList.toggle('on', s.dataset.k === X.sort.k); s.dataset.d = X.sort.d > 0 ? '▲' : '▼'; });
+    if (err) { listEl.innerHTML = '<p class="xp-empty">' + esc(err) + '</p>'; $('xpStatus').textContent = ''; return; }
+    const html = X.rows.map((e, i) => {
+      if (e.dir) return `<div class="xp-row dir" data-i="${i}"><span class="xp-name"><span class="xp-ic">${e.drive ? '💽' : '📁'}</span>${esc(e.drive && X.sep === '\\' ? 'ドライブ (' + e.name.slice(0, 2) + ')' : e.name)}</span><span></span><span>${dateText(e.mtime)}</span><span></span></div>`;
+      const pg = progressOf(e.item);
+      const bar = pg.ratio ? `<span class="xp-bar2"><i style="width:${Math.round(pg.ratio * 100)}%"></i></span>` : '';
+      return `<div class="xp-row book${pg.ratio >= 1 ? ' done' : ''}" data-i="${i}"><span class="xp-name"><span class="xp-ic">${e.item.kind === 'pdf' ? '📕' : '📗'}</span>${esc(e.name)}</span><span class="xp-pos">${bar}${esc(pg.text)}</span><span>${dateText(e.mtime)}</span><span class="xp-num">${sizeText(e.size)}</span></div>`;
+    }).join('');
+    listEl.innerHTML = html || '<p class="xp-empty">' + (X.q ? '「' + esc(X.q) + '」に合うものはありません' : X.cur === PC ? '' : 'このフォルダには、フォルダも本（PDF・ZIP・CBZ）もありません') + '</p>';
+    const nb = X.rows.filter((e) => !e.dir).length, nd = X.rows.length - nb;
+    $('xpStatus').textContent = (nd ? 'フォルダ ' + nd + ' ・ ' : '') + '本 ' + nb + ' 冊　　BookViewer ' + APP_VERSION + '（Windows版 ' + info.version + '）';
+    $('xpFav').textContent = X.favs.includes(X.cur) ? '★' : '☆';
+    $('xpFav').hidden = X.cur === PC;
+    if (X.sel != null) select(X.rows.findIndex((e) => e.full === X.sel), true);
+  }
+  function renderPath() {
+    const parts = [];
+    for (let p = X.cur; p != null; p = parentOf(p)) parts.unshift(p);
+    $('xpPath').innerHTML = parts.map((p) => `<span class="xp-crumb" data-go="${esc(p)}">${esc(nameOf(p))}</span>`).join('<span class="xp-gt">›</span>');
+    $('xpBack').disabled = !X.back.length; $('xpFwd').disabled = !X.fwd.length; $('xpUp').disabled = X.cur === PC;
+  }
+  function select(i, scroll) {
+    listEl.querySelectorAll('.xp-row.sel').forEach((r) => r.classList.remove('sel'));
+    const r = listEl.querySelector('.xp-row[data-i="' + i + '"]');
+    if (!r) { X.sel = null; return; }
+    r.classList.add('sel'); X.sel = X.rows[i].full;
+    if (scroll) r.scrollIntoView({ block: 'nearest' });
+  }
+  function openRow(i) {
+    const e = X.rows[i]; if (!e) return;
+    if (e.dir) go(e.full);
+    else openBookItem(e.item);
+  }
+  async function openBookItem(it) {
+    X.sel = it.path;
+    X.recent = [{ p: it.path, t: Date.now() }].concat(X.recent.filter((r) => r.p !== it.path)).slice(0, 30);
+    saveJson('bv_win_recent', X.recent);
     try { await openItem(it); } catch (e) { alert('開けませんでした：' + errText(e)); }
+  }
+  // 最近の本・ダブルクリックした本：そのフォルダを出してから開く（本を閉じると、そのフォルダにもどる）
+  async function openPath(full) {
+    if (!(await D.exists(full))) { alert('「' + full + '」が見つかりません（移したか、消したかもしれません）'); X.recent = X.recent.filter((r) => r.p !== full); saveJson('bv_win_recent', X.recent); renderSide(); return; }
+    const dir = parentOf(full);
+    await go(dir);
+    const e = X.list.find((x) => x.full === full);
+    if (e) openBookItem(e.item);
+  }
+
+  listEl.addEventListener('click', (e) => { const r = e.target.closest('.xp-row'); if (r) select(+r.dataset.i); });
+  listEl.addEventListener('dblclick', (e) => { const r = e.target.closest('.xp-row'); if (r) openRow(+r.dataset.i); });
+  xp.querySelector('#xpHead').addEventListener('click', (e) => {
+    const k = e.target.closest('[data-k]'); if (!k) return;
+    X.sort = { k: k.dataset.k, d: X.sort.k === k.dataset.k ? -X.sort.d : (k.dataset.k === 'name' ? 1 : -1) };
+    saveJson('bv_win_sort', X.sort); renderList();
+  });
+  $('xpPath').addEventListener('click', (e) => {
+    const c = e.target.closest('[data-go]');
+    if (c) { go(c.dataset.go); return; }
+    editPath();
+  });
+  function editPath() {
+    const inp = $('xpPathIn');
+    $('xpPath').hidden = true; inp.hidden = false; inp.value = X.cur === PC ? '' : X.cur; inp.focus(); inp.select();
+  }
+  $('xpPathIn').addEventListener('keydown', async (e) => {
+    if (e.key === 'Escape') { e.target.blur(); return; }
+    if (e.key !== 'Enter') return;
+    let v = e.target.value.trim().replace(/^"|"$/g, '');
+    e.target.blur();
+    if (!v) { go(PC); return; }
+    if (X.sep === '\\' && /^[A-Za-z]:$/.test(v)) v += '\\';
+    if (BOOK_RE.test(v) && (await D.exists(v))) { openPath(v); return; }
+    go(v);
+  });
+  $('xpPathIn').addEventListener('blur', () => { $('xpPathIn').hidden = true; $('xpPath').hidden = false; });
+  $('xpBack').onclick = () => { if (X.back.length) { X.fwd.push(X.cur); go(X.back.pop(), 'hist'); } };
+  $('xpFwd').onclick = () => { if (X.fwd.length) { X.back.push(X.cur); go(X.fwd.pop(), 'hist'); } };
+  $('xpUp').onclick = () => { const p = parentOf(X.cur); if (p != null) { const from = X.cur; go(p).then(() => { X.sel = from; renderList(); }); } };
+  $('xpFav').onclick = () => {
+    if (X.cur === PC) return;
+    X.favs = X.favs.includes(X.cur) ? X.favs.filter((p) => p !== X.cur) : X.favs.concat([X.cur]);
+    saveJson('bv_win_favs', X.favs); renderSide(); renderList();
+  };
+  let qt = 0;
+  $('xpQ').addEventListener('input', () => { clearTimeout(qt); qt = setTimeout(() => { X.q = $('xpQ').value; renderList(); }, 150); });
+
+  // キー：↑↓でえらぶ、Enter で開く、Backspace で上へ、Alt＋←→ でもどる・進む、Ctrl＋L で場所、Ctrl＋F で探す、F5 で読みなおし
+  document.addEventListener('keydown', (e) => {
+    if (lib.hidden || $('xpPathIn') === document.activeElement) return;
+    const inQ = document.activeElement === $('xpQ');
+    if (e.key === 'F5') { e.preventDefault(); go(X.cur, 'hist'); return; }
+    if (e.ctrlKey && (e.key === 'l' || e.key === 'L')) { e.preventDefault(); editPath(); return; }
+    if (e.ctrlKey && (e.key === 'f' || e.key === 'F')) { e.preventDefault(); $('xpQ').focus(); return; }
+    if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); $('xpBack').onclick(); return; }
+    if (e.altKey && e.key === 'ArrowRight') { e.preventDefault(); $('xpFwd').onclick(); return; }
+    if (inQ && e.key !== 'ArrowDown' && e.key !== 'Enter') return;
+    const i = X.sel == null ? -1 : X.rows.findIndex((r) => r.full === X.sel);
+    if (e.key === 'ArrowDown') { e.preventDefault(); select(Math.min(X.rows.length - 1, i + 1), true); listEl.focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); select(Math.max(0, i - 1), true); }
+    else if (e.key === 'Home') { e.preventDefault(); select(0, true); }
+    else if (e.key === 'End') { e.preventDefault(); select(X.rows.length - 1, true); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (i >= 0) openRow(i); else if (X.rows.length) openRow(0); }
+    else if (e.key === 'Backspace') { e.preventDefault(); $('xpUp').onclick(); }
+    else if (e.key.length === 1 && !e.ctrlKey && !e.altKey) {  // 頭の文字で飛ぶ
+      const ch = e.key.toLowerCase();
+      const n = X.rows.length;
+      for (let k = 1; k <= n; k++) { const j = (i + k) % n; if (X.rows[j].name.toLowerCase().startsWith(ch)) { select(j, true); break; } }
+    }
+  });
+
+  // 今のアプリが「本棚を出す」ときは、この画面を出しなおす（本を閉じたとき、読んだところを新しくする）
+  window.showLibrary = async function () {
+    updateVer();
+    if (X.cur == null) return;
+    if (R.item && R.item.path) X.sel = R.item.path;
+    else if (R.item && R.item.parent && R.item.parent.path) X.sel = R.item.parent.path;
+    else if (SET.item && SET.item.path) X.sel = SET.item.path;
+    await go(X.cur, 'keep');
+    listEl.focus();
+  };
+
+  // ---------- はじめに ----------
+  (async () => {
+    X.places = await D.places();
+    X.sep = X.places.sep;
+    const f = D.launchFile();  // ダブルクリックした本（または、前回開いたまま終えた本）
+    let start = loadJson('bv_win_dir', null);
+    if (start == null || (start !== PC && !(await D.exists(start)))) start = X.places.documents || PC;
+    if (f) {
+      await openPath(f.path);  // 前回の本の覚えは消してあるので、今のアプリはほかの本を開かない
+    } else {
+      await go(start);
+      listEl.focus();
+    }
   })();
 })();
