@@ -1,5 +1,6 @@
 // BookViewer Android版だけで動く部分（今のアプリの app.js・listen.js のあとに読む）
 // ・ファイルアプリなどで PDF / ZIP をタップしたら、その本を開く（本棚にある本なら、その本として開く）
+// ・本棚にない本は、開いたあとで本棚に取りこむ（読んだ位置はそのまま続く）
 // ・読んでいる間は画面を消さない（アプリ側の機能を使う）
 'use strict';
 (() => {
@@ -85,11 +86,37 @@
     try { local = await dbAll('books'); } catch (e) { }
     const b = local.find((x) => x.size === f.size && x.kind === kindOf(f.name) && ((f.mtime && x.mtime === f.mtime) || x.title.replace(/\.book$/i, '') === baseName(f.name)));
     if (b) return Object.assign({}, b, { title: b.title.replace(/\.book$/i, '') });
-    // 本棚にない本：本棚には入れずに開く（読んだ位置は名前と大きさで覚える）
+    // 本棚にない本：先にそのまま開き、あとで本棚に取りこむ。id は取りこんだあとと同じにして、読んだ位置がそのまま続くようにする
     return {
-      id: 'file:' + f.name + ':' + f.size, src: 'dir', title: baseName(f.name), folder: '', kind: kindOf(f.name), size: f.size, mtime: f.mtime,
-      handle: { kind: 'file', name: f.name, getFile: async () => lazy() },
+      id: 'local:' + f.name + ':' + f.size, src: 'dir', title: baseName(f.name), folder: '', kind: kindOf(f.name), size: f.size, mtime: f.mtime,
+      handle: { kind: 'file', name: f.name, getFile: async () => lazy() }, tapped: f,
     };
+  }
+
+  // ---------- 開いた本を、あとから本棚に取りこむ ----------
+  const IMPORT_MAX = 1024 * 1048576;  // これより大きい本は自動では取りこまない（端末の記憶が足りなくなるおそれ）
+  const importing = new Set();
+  async function importLater(it) {
+    const f = it.tapped, id = it.id;
+    if (!f || importing.has(id)) return;
+    if (f.size > IMPORT_MAX) { toast('大きい本（' + mbText(f.size) + '）なので、本棚には入れていません。入れたいときは「＋ 本を取りこむ」で入れてください', 5000); return; }
+    importing.add(id);
+    try {
+      const r = await fetch(URL_OF(f.token));
+      if (!r.ok) throw new Error('ファイルが読めませんでした（' + r.status + '）');
+      const blob = await r.blob();
+      const file = new Blob([blob], { type: it.kind === 'pdf' ? 'application/pdf' : 'application/zip' });
+      const cover = await makeCover(file, it.kind);
+      cover.stamp = f.size + ':' + (f.mtime || 0);
+      await dbPut('files', id, file);
+      await dbPut('covers', id, cover);
+      await dbPut('books', id, { id, src: 'local', title: baseName(f.name), kind: it.kind, size: f.size, added: Date.now(), mtime: f.mtime || 0 });
+      if (navigator.storage && navigator.storage.persist) { try { await navigator.storage.persist(); } catch (e) { } }
+      toast('「' + baseName(f.name) + '」を本棚に入れました', 2500);
+      if (!R.open && !(window.LISTEN && LISTEN.isOpen()) && !$('library').hidden) showLibrary();
+    } catch (e) {
+      toast('本棚に入れられませんでした：' + (e && e.name === 'QuotaExceededError' ? '端末の空きが足りません' : errText(e)), 5000);
+    } finally { importing.delete(id); }
   }
 
   async function openTapped() {
@@ -101,9 +128,12 @@
       const it = await itemOf(f);
       if (typeof RESUME !== 'undefined') RESUME.last = null;  // 前回の本より、タップした本を先にする
       if (window.LISTEN && LISTEN.isOpen()) { LISTEN.close(); $('library').hidden = false; }
-      if (R.open) { releaseBook(); openBook(it, true); return; }  // 読んでいる本と入れかえる（「もどる」で本棚へ）
-      if (!$('setView').hidden) $('setView').hidden = true;
-      await openItem(it);
+      if (R.open) { releaseBook(); openBook(it, true); }  // 読んでいる本と入れかえる（「もどる」で本棚へ）
+      else {
+        if (!$('setView').hidden) $('setView').hidden = true;
+        await openItem(it);
+      }
+      if (it.tapped) setTimeout(() => importLater(it), 1500);  // 表示を先に。取りこみは少しあとで
     } catch (e) { alert('開けませんでした：' + errText(e)); }
   }
   // アプリが動いている間にタップされたときは、アプリ側からこれが呼ばれる
