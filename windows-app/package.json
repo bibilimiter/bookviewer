@@ -1,7 +1,7 @@
 {
   "name": "bookviewer-windows",
   "productName": "BookViewer",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "BookViewer Windows版（漫画ZIPと小説PDFを読む）",
   "author": "bibilimiter",
   "license": "UNLICENSED",

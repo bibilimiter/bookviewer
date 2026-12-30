@@ -654,7 +654,7 @@
     if (reader.hidden) return;
     if (side.hidden) {
       const inBar = e.target.closest && e.target.closest('#topBar, #bottomBar');
-      const at = e.clientX <= 12 && !e.buttons && !inBar && !R.sel && !panelsOpen();
+      const at = e.clientX <= 60 && !e.buttons && !inBar && !R.sel && !panelsOpen();
       if (at && !inT) inT = setTimeout(() => { inT = 0; sideShow(); }, 120);  // 通りすぎただけでは出さない
       else if (!at && inT) { clearTimeout(inT); inT = 0; }
       return;
