@@ -158,10 +158,10 @@
     LIB.items = X.list.filter((e) => e.item).map((e) => e.item);
     renderList();
   }
-  function sorted() {
+  function sorted(list = X.list, word = X.q) {
     const { k, d } = X.sort;
-    const q = normTitle(X.q);
-    const rows = X.list.filter((e) => !q || normTitle(e.name).includes(q));
+    const q = normTitle(word);
+    const rows = list.filter((e) => !q || normTitle(e.name).includes(q));
     const posT = (e) => (e.item ? loadJson('bv_pos_' + e.item.id, {}).t || 0 : 0);
     const cmp = (a, b) => {
       if (a.dir !== b.dir) return a.dir ? -1 : 1;  // フォルダが先
@@ -240,6 +240,7 @@
     $('xpPath').hidden = true; inp.hidden = false; inp.value = X.cur === PC ? '' : X.cur; inp.focus(); inp.select();
   }
   $('xpPathIn').addEventListener('keydown', async (e) => {
+    e.stopPropagation();  // ここで押した Enter で、下の一覧の本まで開かないように
     if (e.key === 'Escape') { e.target.blur(); return; }
     if (e.key !== 'Enter') return;
     let v = e.target.value.trim().replace(/^"|"$/g, '');
@@ -350,6 +351,7 @@
   const panelsOpen = () => ['viewPanel', 'searchPanel', 'markPanel', 'tocPanel'].some((id) => $(id) && !$(id).hidden);
   document.addEventListener('mousemove', (e) => {
     if (!isFs() || reader.hidden) return;
+    if (e.target.closest && e.target.closest('#bvSide')) return;  // 左の一覧の上では、上下のボタンを出さない
     const edge = 70;
     const near = e.clientY < edge || e.clientY > window.innerHeight - edge;
     const overBar = e.target.closest && e.target.closest('#topBar, #bottomBar');
@@ -440,6 +442,230 @@
   slider.addEventListener('input', () => { const i = +slider.value - 1; showPreview(i, xOfPage(i)); });
   slider.addEventListener('change', () => setTimeout(() => { if (!slider.matches(':hover')) hidePreview(); }, 0));
   new MutationObserver(() => { if (reader.hidden || reader.classList.contains('hideui')) hidePreview(); }).observe(reader, { attributes: true, attributeFilter: ['hidden', 'class'] });
+
+  // ---------- 読む画面の左はしの一覧：カーソルを左はしに寄せると出て、離すと隠れる ----------
+  // 左：フォルダ（開いてたどれる）、右：そのフォルダの本を表紙つきで。1回押すと、読む画面のまま、その本に切りかわる
+  const S = { cur: null, list: [], rows: [], back: [], fwd: [], q: '', exp: new Set(), kids: new Map(), token: 0, forBook: null, urls: [], jobs: [], busy: false, bad: new Set() };
+  const side = document.createElement('div');
+  side.id = 'bvSide'; side.hidden = true;
+  side.innerHTML = `
+    <div class="bvs-hd">
+      <div class="bvs-bar"><button class="xp-btn" data-a="back" title="もどる">←</button><button class="xp-btn" data-a="fwd" title="進む">→</button><button class="xp-btn" data-a="up" title="一つ上のフォルダ">↑</button><div class="bvs-path"></div></div>
+      <div class="bvs-bar"><input class="xp-q bvs-q" type="search" placeholder="🔍 この中で探す" autocomplete="off"><button class="xp-btn bvs-sort" data-a="sort" title="並べかえる項目を変える"></button><button class="xp-btn" data-a="dir" title="逆の順にする"></button></div>
+    </div>
+    <div class="bvs-body"><nav class="bvs-tree"></nav><div class="bvs-list"></div></div>`;
+  reader.append(side);
+  const sq = (s) => side.querySelector(s);
+  const sTree = sq('.bvs-tree'), sList = sq('.bvs-list'), sQ = sq('.bvs-q');
+  const curBook = () => (R.item ? R.item.path || (R.item.parent && R.item.parent.path) || null : null);
+
+  const driveName = (d) => (X.sep === '\\' ? 'ドライブ (' + d.slice(0, 2) + ')' : d);
+  function sideTree() {
+    const P = X.places || {};
+    const row = (p, label, icon, lv, fold) => `<div class="bvs-t${S.cur === p ? ' on' : ''}" data-go="${esc(p)}" title="${esc(p)}" style="padding-left:${6 + lv * 14}px"><span class="bvs-tw"${fold ? ` data-exp="${esc(p)}"` : ''}>${fold ? (S.exp.has(p) ? '▾' : '▸') : ''}</span>${icon} ${esc(label)}</div>`;
+    const walk = (p, label, icon, lv) => row(p, label, icon, lv, true) +
+      (S.exp.has(p) ? (S.kids.get(p) || []).map((n) => walk(join(p, n), n, '📁', lv + 1)).join('') : '');
+    const quick = [['desktop', '🖥️', 'デスクトップ'], ['documents', '📄', 'ドキュメント'], ['downloads', '⬇️', 'ダウンロード']]
+      .filter(([k]) => P[k]).map(([k, i, l]) => row(P[k], l, i, 0)).concat(X.favs.map((p) => row(p, nameOf(p), '⭐', 0)));
+    const rec = X.recent.slice(0, 8).map((r) => `<div class="bvs-t" data-open="${esc(r.p)}" title="${esc(r.p)}"><span class="bvs-tw"></span>${/\.pdf$/i.test(r.p) ? '📕' : '📗'} ${esc(baseName(r.p.split(/[\\/]/).pop()))}</div>`);
+    const y = sTree.scrollTop;
+    sTree.innerHTML = '<div class="xp-st">よく使う場所</div>' + quick.join('') + '<div class="xp-st">PC</div>' +
+      (P.drives || []).map((d) => walk(d, driveName(d), '💽', 0)).join('') + (rec.length ? '<div class="xp-st">最近読んだ本</div>' + rec.join('') : '');
+    sTree.scrollTop = y;
+  }
+  async function loadKids(p) {
+    const r = await D.list(p);
+    S.kids.set(p, r.ok ? r.entries.filter((e) => e.dir).map((e) => e.name).sort(collator.compare) : []);
+  }
+
+  // how：'hist' は もどる・進む
+  async function sideGo(p, how) {
+    if (p == null) return;
+    if (how !== 'hist' && S.cur != null && S.cur !== p) { S.back.push(S.cur); S.fwd = []; }
+    const tok = ++S.token, moved = S.cur !== p;
+    S.cur = p;
+    if (moved) { S.q = ''; sQ.value = ''; S.list = []; sideRender('読みこんでいます…'); }
+    const up = [];
+    for (let a = parentOf(p); a; a = parentOf(a)) up.push(a);
+    up.forEach((a) => S.exp.add(a));
+    sideTree();
+    const [res] = await Promise.all([
+      p === PC ? { ok: true, entries: (X.places.drives || []).map((d) => ({ name: d, dir: true, drive: true })) } : D.list(p),
+      ...up.filter((a) => !S.kids.has(a)).map(loadKids),
+    ]);
+    if (tok !== S.token) return;
+    S.list = res.ok ? res.entries.map((e) => (e.dir ? { ...e, full: e.drive ? e.name : join(p, e.name) }
+      : { ...e, full: join(p, e.name), item: bookItem(join(p, e.name), e.name, e.size, e.mtime, p) })) : [];
+    sideTree();
+    sideRender(res.ok ? '' : res.error);
+    if (moved) {
+      const t = sTree.querySelector('.bvs-t.on:not([data-open])'); if (t) t.scrollIntoView({ block: 'nearest' });
+      const b = sList.querySelector('.bvs-it.on'); if (b) b.scrollIntoView({ block: 'center' }); else sList.scrollTop = 0;
+    }
+  }
+  const SORTS = [['name', '名前'], ['date', '日付'], ['size', '大きさ'], ['pos', '読んだ順']];
+  const seen = new IntersectionObserver((es) => {  // 見えている本の表紙だけ作る
+    for (const e of es) if (e.isIntersecting) { seen.unobserve(e.target); sideCover(e.target); }
+  }, { root: sList, rootMargin: '150px' });
+  function sideRender(msg) {
+    seen.disconnect(); S.jobs = [];
+    S.urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
+    sq('.bvs-path').textContent = S.cur === PC ? 'PC' : S.cur; sq('.bvs-path').title = S.cur || 'PC';
+    sq('[data-a=back]').disabled = !S.back.length; sq('[data-a=fwd]').disabled = !S.fwd.length; sq('[data-a=up]').disabled = S.cur === PC;
+    sq('.bvs-sort').textContent = (SORTS.find((s) => s[0] === X.sort.k) || SORTS[0])[1];
+    sq('[data-a=dir]').textContent = X.sort.d > 0 ? '▲' : '▼';
+    S.rows = msg ? [] : sorted(S.list, S.q);
+    const cur = curBook();
+    sList.innerHTML = S.rows.map((e, i) => (e.dir
+      ? `<div class="bvs-it" data-i="${i}"><div class="bvs-cv fd">${e.drive ? '💽' : '📁'}</div><div class="bvs-nm"><b>${esc(e.drive ? driveName(e.name) : e.name)}</b></div></div>`
+      : `<div class="bvs-it bk${e.full === cur ? ' on' : ''}" data-i="${i}" title="${esc(e.name)}"><div class="bvs-cv">${e.item.kind === 'pdf' ? '📕' : '📗'}</div><div class="bvs-nm"><b>${esc(e.name)}</b><span class="bvs-sm">${dateText(e.mtime)}　${sizeText(e.size)}</span><span class="bvs-pg"></span><div class="bvs-pb"><i></i></div></div></div>`)).join('')
+      || '<p class="xp-empty">' + esc(msg || (S.q ? '合うものはありません' : 'フォルダも本もありません')) + '</p>';
+    sList.querySelectorAll('.bk').forEach((el) => { sideProgress(el, null); seen.observe(el); });
+  }
+  function sideProgress(el, c) {
+    const it = S.rows[+el.dataset.i].item, pos = loadJson('bv_pos_' + it.id, null);
+    let pg = progressOf(it, c && !c.set && !c.listen ? c.n : 0);
+    if (c && c.listen) pg = { text: '🎧 聞く本', ratio: 0 };
+    else if ((c && c.set) || (pos && pos.vol)) pg = { text: (c ? '全' + c.n + '巻・' : '') + (pos && pos.vol ? '「' + baseName(pos.vol) + '」まで' : '未読'), ratio: 0 };
+    el.querySelector('.bvs-pg').textContent = pg.text;
+    el.querySelector('.bvs-pb i').style.width = Math.round(pg.ratio * 100) + '%';
+    el.classList.toggle('done', pg.ratio >= 1);
+  }
+  async function sideCover(el) {
+    const it = S.rows[+el.dataset.i].item, stamp = it.size + ':' + it.mtime;
+    let c = null;
+    try { c = await dbGet('covers', it.id); } catch (e) { }
+    if (!el.isConnected) return;
+    if (c && c.stamp === stamp) putCover(el, c);
+    else if (!S.bad.has(it.id + stamp)) { S.jobs.push({ el, it, stamp }); coverJobs(); }
+  }
+  function putCover(el, c) {
+    if (!el.isConnected) return;
+    sideProgress(el, c);
+    if (!c.blob) return;
+    const u = URL.createObjectURL(c.blob), img = new Image();
+    S.urls.push(u); img.src = u; img.draggable = false;
+    el.querySelector('.bvs-cv').replaceChildren(img);
+  }
+  async function coverJobs() {  // 1冊ずつ作る。一覧を隠している間は休む
+    if (S.busy) return;
+    S.busy = true;
+    while (S.jobs.length && !side.hidden) {
+      const j = S.jobs.shift();
+      if (!j.el.isConnected) continue;
+      try {
+        const c = await makeCover(await j.it.handle.getFile(), j.it.kind);
+        c.stamp = j.stamp;
+        await dbPut('covers', j.it.id, c);
+        putCover(j.el, c);
+      } catch (e) { S.bad.add(j.it.id + j.stamp); }
+    }
+    S.busy = false;
+  }
+
+  // 読む画面のまま、別の本に切りかえる
+  let swTok = 0;
+  async function sideOpen(it) {
+    if (it.path === curBook()) { sideHide(); return; }
+    const tok = ++swTok;
+    let vols = null, listen = false;
+    if (it.kind === 'zip') {
+      try {
+        const zip = await openZip(await getBookFile(it));
+        listen = !!(window.LISTEN && await LISTEN.bookManifest(zip));
+        if (!listen) vols = zipVolumes(zip);
+      } catch (e) { alert('開けませんでした：' + errText(e)); return; }
+    }
+    if (tok !== swTok || !R.open) return;
+    await go(it.folder);  // 「もどる」で、この本のあるフォルダに出る。続きの巻もここから探す
+    if (tok !== swTok || !R.open) return;
+    X.sel = it.path;
+    X.recent = [{ p: it.path, t: Date.now() }].concat(X.recent.filter((r) => r.p !== it.path)).slice(0, 30);
+    saveJson('bv_win_recent', X.recent);
+    if (listen) {  // 🎧 の本は別の画面なので、読む画面を閉じてから開く
+      SET.open = false; sideHide();
+      history.back();
+      for (let i = 0; i < 100 && (R.open || lib.hidden); i++) await new Promise((r) => setTimeout(r, 20));
+      setTimeout(() => openItem(it), 100);
+      return;
+    }
+    S.forBook = it.path;
+    releaseBook();
+    if (vols && vols.length > 1) {  // 何巻かのまとめ：読みかけの巻（なければ1巻目）。もどると巻の一覧
+      SET.item = it; SET.open = true;
+      SET.vols = vols.map((e) => ({ id: it.id + '#' + e.name, title: baseName(e.name), entry: e.name, kind: kindOf(e.name), parent: it, src: it.src, handle: it.handle }));
+      const last = loadJson('bv_pos_' + it.id, {}).vol;
+      history.pushState({ reader: 1 }, '');
+      openBook(SET.vols.find((v) => v.entry === last) || SET.vols[0], true);
+    } else {
+      SET.open = false;
+      openBook(vols && vols.length === 1 ? singleInner(it, vols[0]) : it, true);
+    }
+    if (isFs()) baseSetUi(false);
+    sideTree();
+    sList.querySelectorAll('.bk').forEach((el) => el.classList.toggle('on', S.rows[+el.dataset.i].full === it.path));
+  }
+  async function sideOpenPath(full) {
+    if (!(await D.exists(full))) { toast('見つかりません（移したか、消したかもしれません）', 2500); return; }
+    await sideGo(parentOf(full));
+    const e = S.list.find((x) => x.full === full);
+    if (e) sideOpen(e.item);
+  }
+
+  side.addEventListener('mousedown', (e) => { if (e.target !== sQ) { e.preventDefault(); sQ.blur(); } });  // キーは読む画面のまま使えるように
+  side.addEventListener('click', async (e) => {
+    const at = (s) => e.target.closest(s);
+    const x = at('[data-exp]');
+    if (x) {
+      const p = x.dataset.exp;
+      if (S.exp.has(p)) S.exp.delete(p); else { S.exp.add(p); await loadKids(p); }
+      sideTree(); return;
+    }
+    if (at('[data-go]')) { sideGo(at('[data-go]').dataset.go); return; }
+    if (at('[data-open]')) { sideOpenPath(at('[data-open]').dataset.open); return; }
+    if (at('.bvs-it')) { const r = S.rows[+at('.bvs-it').dataset.i]; if (r.dir) sideGo(r.full); else sideOpen(r.item); return; }
+    const a = at('[data-a]') && at('[data-a]').dataset.a;
+    if (a === 'back') { S.fwd.push(S.cur); sideGo(S.back.pop(), 'hist'); }
+    else if (a === 'fwd') { S.back.push(S.cur); sideGo(S.fwd.pop(), 'hist'); }
+    else if (a === 'up') sideGo(parentOf(S.cur));
+    else if (a === 'sort' || a === 'dir') {
+      if (a === 'dir') X.sort = { k: X.sort.k, d: -X.sort.d };
+      else { const k = SORTS[(SORTS.findIndex((s) => s[0] === X.sort.k) + 1) % SORTS.length][0]; X.sort = { k, d: k === 'name' ? 1 : -1 }; }
+      saveJson('bv_win_sort', X.sort); sideRender();
+    }
+  });
+  let sqt = 0;
+  sQ.addEventListener('input', () => { clearTimeout(sqt); sqt = setTimeout(() => { S.q = sQ.value; sideRender(); }, 150); });
+  side.addEventListener('keydown', (e) => e.stopPropagation());  // 打ちこんだ字でページが動かないように
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !side.hidden) { e.preventDefault(); e.stopImmediatePropagation(); sideHide(); }
+  }, true);
+
+  let inT = 0, outT = 0;
+  function sideShow() {
+    if (!side.hidden || reader.hidden || !X.places) return;
+    side.hidden = false;
+    const b = curBook();
+    if (S.cur == null || S.forBook !== b) { S.forBook = b; sideGo(b ? parentOf(b) : X.cur); }
+    else sideGo(S.cur, 'hist');  // 読んだところ・新しい本を出しなおす
+  }
+  function sideHide() { clearTimeout(outT); outT = 0; clearTimeout(inT); inT = 0; if (side.hidden) return; sQ.blur(); S.q = ''; sQ.value = ''; side.hidden = true; }
+  document.addEventListener('mousemove', (e) => {
+    if (reader.hidden) return;
+    if (side.hidden) {
+      const inBar = e.target.closest && e.target.closest('#topBar, #bottomBar');
+      const at = e.clientX <= 12 && !e.buttons && !inBar && !R.sel && !panelsOpen();
+      if (at && !inT) inT = setTimeout(() => { inT = 0; sideShow(); }, 120);  // 通りすぎただけでは出さない
+      else if (!at && inT) { clearTimeout(inT); inT = 0; }
+      return;
+    }
+    const away = e.clientX > side.offsetWidth + 30 && document.activeElement !== sQ;
+    if (away && !outT) outT = setTimeout(sideHide, 300);
+    else if (!away && outT) { clearTimeout(outT); outT = 0; }
+  });
+  document.documentElement.addEventListener('mouseleave', () => { clearTimeout(inT); inT = 0; });
+  stage.addEventListener('pointerdown', sideHide, true);
+  new MutationObserver(() => { if (reader.hidden) sideHide(); }).observe(reader, { attributes: true, attributeFilter: ['hidden'] });
 
   // ---------- はじめに ----------
   (async () => {
