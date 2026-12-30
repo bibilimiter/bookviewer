@@ -1,0 +1,11 @@
+{
+  "name": "bookviewer-android",
+  "private": true,
+  "description": "BookViewer Android版の画面を作る（今のアプリを写して pdf.js を入れる）",
+  "scripts": {
+    "web": "node build-web.js"
+  },
+  "dependencies": {
+    "pdfjs-dist": "3.11.174"
+  }
+}

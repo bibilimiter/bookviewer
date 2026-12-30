@@ -1,0 +1,2 @@
+/* BookViewer Android版だけの見た目（今は特になし。アプリの中では「デスクトップ版サイト」の注意を出さない） */
+body.bv-android #desktopWarn { display: none !important; }
