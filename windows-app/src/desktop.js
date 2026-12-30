@@ -296,6 +296,67 @@
     listEl.focus();
   };
 
+  // ---------- 読む画面（Windows版）：めくるのはマウスのホイールとキーだけ。上下のボタンは窓では出したまま、画面いっぱいでは隠す ----------
+  const reader = $('reader'), stage = $('stage');
+  const isFs = () => !!document.fullscreenElement;
+  // マウスのクリック・ドラッグではめくらない（指で触るタッチ画面は、今までどおり）
+  stage.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse' || R.sel || R.z > 1) return;  // 拡大中は、ドラッグで動かせるように今のまま
+    e.stopImmediatePropagation();
+    if (!$('viewPanel').hidden) closeView();
+  }, true);
+  stage.addEventListener('click', (e) => {  // PDF の中のリンクは、クリックで開く
+    if (R.sel || R.z > 1) return;
+    const r = stage.getBoundingClientRect();
+    const lk = linkAt(e.clientX - r.left, e.clientY - r.top);
+    if (lk) followLink(lk);
+  });
+  stage.addEventListener('dblclick', (e) => { if (!R.sel && e.button === 0) toggleFull(); });  // ダブルクリックで画面いっぱいの切りかえ
+  // 拡大中にクリックしたとき（今のアプリはまん中で上下のボタンを出し入れ、はしでめくる）：マウスでは何もしない
+  const baseTap = onTap;
+  let lastType = 'mouse';
+  stage.addEventListener('pointerdown', (e) => { lastType = e.pointerType; }, true);
+  window.onTap = function (x, y) {
+    if (lastType !== 'mouse') return baseTap(x, y);
+    const lk = linkAt(x, y); if (lk) followLink(lk);
+  };
+  // 上下のボタン：窓のときはいつも出す（ページはボタンの間に出す）。画面いっぱいのときは隠し、マウスを上か下のはしに寄せると出す
+  const baseSetUi = setUi;
+  window.setUi = function (on) { baseSetUi(isFs() ? !!on : true); };
+  function fitStage() {
+    const fs = isFs();
+    document.body.classList.toggle('bv-fs', fs);
+    if (!fs) {
+      document.body.style.setProperty('--bvTop', $('topBar').offsetHeight + 'px');
+      document.body.style.setProperty('--bvBot', $('bottomBar').offsetHeight + 'px');
+    }
+  }
+  let lastFs = isFs();
+  document.addEventListener('fullscreenchange', () => {
+    const fs = isFs();
+    if (fs === lastFs) return;
+    lastFs = fs;
+    fitStage();
+    baseSetUi(!fs);
+    window.dispatchEvent(new Event('resize'));  // ページを今の広さに合わせて出しなおす
+  });
+  window.addEventListener('resize', () => { if (!isFs()) fitStage(); });
+  new MutationObserver(() => { if (!reader.hidden) { fitStage(); window.dispatchEvent(new Event('resize')); } }).observe(reader, { attributes: true, attributeFilter: ['hidden'] });
+  // F11：画面いっぱいの切りかえ。Esc：画面いっぱいをやめる
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'F11') { e.preventDefault(); if (!reader.hidden || (window.LISTEN && LISTEN.isOpen())) toggleFull(); }
+    else if (e.key === 'Escape' && isFs()) { e.preventDefault(); document.exitFullscreen().catch(() => { }); }
+  }, true);
+  const panelsOpen = () => ['viewPanel', 'searchPanel', 'markPanel', 'tocPanel'].some((id) => $(id) && !$(id).hidden);
+  document.addEventListener('mousemove', (e) => {
+    if (!isFs() || reader.hidden) return;
+    const edge = 70;
+    const near = e.clientY < edge || e.clientY > window.innerHeight - edge;
+    const overBar = e.target.closest && e.target.closest('#topBar, #bottomBar');
+    if (near || overBar) { if (reader.classList.contains('hideui')) baseSetUi(true); }
+    else if (!reader.classList.contains('hideui') && !panelsOpen()) baseSetUi(false);
+  });
+
   // ---------- はじめに ----------
   (async () => {
     X.places = await D.places();
