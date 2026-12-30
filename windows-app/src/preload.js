@@ -1,6 +1,21 @@
 // 画面が始まる前に動く：起動したときに開く本を決めて、画面（desktop.js）に渡す
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
+const fs = require('fs');
+
+// 本のファイルの、start から end までだけを読む（2GB をこえるファイルも、要るところだけ読む）
+const BOOK_RE = /\.(pdf|zip|cbz)$/i;
+function readRange(p, start, end) {
+  if (!BOOK_RE.test(p)) throw new Error('本のファイルではありません');
+  const len = Math.max(0, end - start);
+  const b = Buffer.allocUnsafe(len);
+  const fd = fs.openSync(p, 'r');
+  let o = 0;
+  try {
+    while (o < len) { const n = fs.readSync(fd, b, o, len - o, start + o); if (!n) break; o += n; }
+  } finally { fs.closeSync(fd); }
+  return b.buffer.slice(b.byteOffset, b.byteOffset + o);
+}
 
 // 窓ができた直後の空のページでも動くことがあるので、BookViewer の画面のときだけ受けとる
 const isApp = location.href.startsWith('app://bookviewer/');
@@ -18,7 +33,7 @@ if (isApp) try {
 
 contextBridge.exposeInMainWorld('bvDesktop', {
   launchFile: () => launch,
-  readFile: (p) => ipcRenderer.invoke('bv:read', p),
+  readRange,
   info: () => ipcRenderer.sendSync('bv:info'),
   places: () => ipcRenderer.invoke('bv:places'),
   list: (d) => ipcRenderer.invoke('bv:list', d),

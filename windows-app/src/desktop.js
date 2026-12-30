@@ -13,6 +13,13 @@
   window.updateVer = function () { baseVer(); $('ver').textContent += '（Windows版 ' + info.version + '）'; };
   updateVer();
 
+  // 本棚はないので、「本棚」へもどるボタンは「もどる」と書く
+  for (const id of ['setBack', 'back', 'lsBack']) {
+    const b = $(id); if (!b) continue;
+    const sp = b.querySelector('span'); if (sp && sp.textContent === '本棚') sp.textContent = 'もどる';
+    b.title = 'もどる';
+  }
+
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const PC = '';  // 「PC」（ドライブの一覧）
   const X = {
@@ -38,12 +45,51 @@
   const dateText = (t) => { if (!t) return ''; const d = new Date(t); const z = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '/' + z(d.getMonth() + 1) + '/' + z(d.getDate()) + ' ' + z(d.getHours()) + ':' + z(d.getMinutes()); };
   const sizeText = (n) => (n == null ? '' : n >= 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : n >= 1048576 ? Math.round(n / 1048576) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
 
+  // ---------- 本のファイルを、丸ごと読まずに使う ----------
+  // 今のアプリは、本のファイルから要るところだけを slice で切り出して読む。
+  // そこで、ファイルの場所と範囲だけを持つ「まだ読んでいないファイル」を渡し、切り出したときに初めてその部分を読む。
+  // （ブラウザの File に丸ごと入れると、2GB をこえる本が開けない）
+  const REAL_MAX = 64 * 1048576;  // これより小さい切り出し（ページの絵・音声など）は、ふつうの Blob にして渡す
+  class LazyFile {
+    constructor(path, start, end, type, name, lastModified) {
+      this.path = path; this.start = start; this.end = end; this.type = type || '';
+      this.name = name || ''; this.lastModified = lastModified || 0;
+    }
+    get size() { return this.end - this.start; }
+    slice(a, b, type) {
+      const n = this.size;
+      a = a == null ? 0 : a < 0 ? Math.max(n + a, 0) : Math.min(a, n);
+      b = b == null ? n : b < 0 ? Math.max(n + b, 0) : Math.min(b, n);
+      if (b < a) b = a;
+      const s = this.start + a, e = this.start + b;
+      if (e - s <= REAL_MAX) return new Blob([D.readRange(this.path, s, e)], { type: type || '' });
+      return new LazyFile(this.path, s, e, type, this.name, this.lastModified);
+    }
+    async arrayBuffer() {
+      if (this.size > 1024 * 1048576) throw new Error('大きすぎて一度に読めません（' + Math.round(this.size / 1048576) + ' MB）');
+      return D.readRange(this.path, this.start, this.end);
+    }
+    async text() { return new TextDecoder().decode(await this.arrayBuffer()); }
+    stream() {
+      let pos = this.start;
+      const end = this.end, path = this.path;
+      return new ReadableStream({
+        pull(c) {
+          if (pos >= end) { c.close(); return; }
+          const n = Math.min(1048576, end - pos);
+          c.enqueue(new Uint8Array(D.readRange(path, pos, pos + n)));
+          pos += n;
+        },
+      });
+    }
+  }
+
   // 本のファイルを、今のアプリの「本」の形にする（読んだ位置などは、ファイルの場所ごとに覚える）
   function bookItem(full, name, size, mtime, dir) {
     const type = /\.pdf$/i.test(name) ? 'application/pdf' : 'application/zip';
     return {
       id: 'file:' + full, src: 'dir', title: baseName(name), folder: dir, kind: kindOf(name), size, mtime, path: full,
-      handle: { kind: 'file', name, getFile: async () => new File([await D.readFile(full)], name, { type, lastModified: mtime }) },
+      handle: { kind: 'file', name, getFile: async () => new LazyFile(full, 0, size, type, name, mtime) },
     };
   }
 
