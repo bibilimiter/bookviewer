@@ -2,11 +2,14 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 const fs = require('fs');
+const path = require('path');
 
 // 本のファイルの、start から end までだけを読む（2GB をこえるファイルも、要るところだけ読む）
-const BOOK_RE = /\.(pdf|zip|cbz)$/i;
+const BOOK_RE = /\.(pdf|zip|cbz|rar|cbr)$/i;
+const rarDir = ipcRenderer.sendSync('bv:info').rarDir;  // RAR からほどいたページの置き場所
+const inRar = (p) => path.resolve(p).startsWith(rarDir + path.sep);
 function readRange(p, start, end) {
-  if (!BOOK_RE.test(p)) throw new Error('本のファイルではありません');
+  if (!BOOK_RE.test(p) && !inRar(p)) throw new Error('本のファイルではありません');
   const len = Math.max(0, end - start);
   const b = Buffer.allocUnsafe(len);
   const fd = fs.openSync(p, 'r');
@@ -37,6 +40,9 @@ contextBridge.exposeInMainWorld('bvDesktop', {
   info: () => ipcRenderer.sendSync('bv:info'),
   places: () => ipcRenderer.invoke('bv:places'),
   list: (d) => ipcRenderer.invoke('bv:list', d),
+  rarList: (f) => ipcRenderer.invoke('bv:rarList', f),
+  rarGet: (f, i) => ipcRenderer.invoke('bv:rarGet', f, i),
+  rarPut: (b) => ipcRenderer.invoke('bv:rarPut', b),
   exists: (f) => ipcRenderer.invoke('bv:exists', f),
   showInFolder: (f) => ipcRenderer.send('bv:showInFolder', f),
 });

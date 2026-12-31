@@ -7,8 +7,9 @@ const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
 const { execFile } = require('child_process');
+const rar = require('./rar');
 
-const BOOK_RE = /\.(pdf|zip|cbz)$/i;
+const BOOK_RE = /\.(pdf|zip|cbz|rar|cbr)$/i;
 const WEB = path.join(__dirname, '..', 'web');
 const ORIGIN = 'app://bookviewer';
 const APP_ID = 'io.github.bibilimiter.bookviewer';
@@ -44,6 +45,11 @@ if (!app.requestSingleInstanceLock()) {
     if (f) { pending = f; win.webContents.reload(); }
   });
   app.whenReady().then(start);
+  app.on('will-quit', (e) => {  // RAR からほどいたページを片づけてから終わる
+    if (!rar.busy()) return;
+    e.preventDefault();
+    Promise.race([rar.stop(), new Promise((r) => setTimeout(r, 2000))]).finally(() => app.exit(0));
+  });
 }
 
 // 窓の大きさと場所を覚えておく
@@ -65,7 +71,7 @@ function saveState() {
 }
 
 // ---- Windows に BookViewer を知らせる（管理者の許可は要らない。この PC のこの人だけ） ----
-// ・PDF・ZIP・CBZ の「プログラムから開く」に BookViewer を出す（いつも使うかは、Windows でえらぶ）
+// ・PDF・ZIP・CBZ・RAR・CBR の「プログラムから開く」に BookViewer を出す（いつも使うかは、Windows でえらぶ）
 // ・はじめて起動したときに、スタートメニューとデスクトップに BookViewer を置く
 // ・exe の場所を移したときは、次の起動で新しい場所に直す
 const REG = path.join(app.getPath('userData'), 'registered.json');
@@ -77,7 +83,7 @@ async function registerWindows() {
   const exe = process.execPath;
   let done = null;
   try { done = JSON.parse(fs.readFileSync(REG, 'utf8')); } catch (e) { }
-  if (done && done.exe === exe && done.v === 1) return;
+  if (done && done.exe === exe && done.v === 2) return;
   const C = 'HKCU\\Software\\Classes\\';
   const cmd = '"' + exe + '" "%1"';
   const ok = [];
@@ -86,7 +92,7 @@ async function registerWindows() {
   ok.push(await reg(['add', C + 'BookViewer.Book\\shell\\open\\command', '/ve', '/d', cmd, '/f']));
   ok.push(await reg(['add', C + 'Applications\\BookViewer.exe', '/v', 'FriendlyAppName', '/d', 'BookViewer', '/f']));
   ok.push(await reg(['add', C + 'Applications\\BookViewer.exe\\shell\\open\\command', '/ve', '/d', cmd, '/f']));
-  for (const ext of ['.pdf', '.zip', '.cbz']) {
+  for (const ext of ['.pdf', '.zip', '.cbz', '.rar', '.cbr']) {
     ok.push(await reg(['add', C + ext + '\\OpenWithProgids', '/v', 'BookViewer.Book', '/t', 'REG_NONE', '/f']));
     ok.push(await reg(['add', C + 'Applications\\BookViewer.exe\\SupportedTypes', '/v', ext, '/d', '', '/f']));
   }
@@ -100,11 +106,12 @@ async function registerWindows() {
     if (done && !has) continue;
     try { shell.writeShortcutLink(l, has ? 'replace' : 'create', { target: exe, cwd: path.dirname(exe), icon: exe, iconIndex: 0, appUserModelId: APP_ID, description: 'BookViewer（漫画ZIPと小説PDFを読む）' }); } catch (e) { }
   }
-  if (ok.every(Boolean)) { try { fs.writeFileSync(REG, JSON.stringify({ exe, v: 1 })); } catch (e) { } }
+  if (ok.every(Boolean)) { try { fs.writeFileSync(REG, JSON.stringify({ exe, v: 2 })); } catch (e) { } }
 }
 
 function start() {
   registerWindows();
+  rar.start();
   // 画面の部品を出す
   protocol.handle('app', (req) => {
     const u = new URL(req.url);
@@ -169,7 +176,7 @@ ipcMain.handle('bv:read', async (e, f) => {
   const b = await fs.promises.readFile(f);
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
 });
-ipcMain.on('bv:info', (e) => { e.returnValue = { version: app.getVersion() }; });
+ipcMain.on('bv:info', (e) => { e.returnValue = { version: app.getVersion(), rarDir: rar.DIR }; });
 
 // ---- 本を選ぶ画面（エクスプローラー風）のための、フォルダの中身とドライブ ----
 const SKIP = /^(\$|\.)|^(System Volume Information|desktop\.ini|thumbs\.db|pagefile\.sys|hiberfil\.sys|swapfile\.sys|DumpStack\.log(\.tmp)?)$/i;

@@ -1,8 +1,8 @@
 {
   "name": "bookviewer-windows",
   "productName": "BookViewer",
-  "version": "1.4.1",
-  "description": "BookViewer Windows版（漫画ZIPと小説PDFを読む）",
+  "version": "1.5.0",
+  "description": "BookViewer Windows版（漫画ZIP・RARと小説PDFを読む）",
   "author": "bibilimiter",
   "license": "UNLICENSED",
   "private": true,
@@ -43,5 +43,8 @@
       "ja",
       "en-US"
     ]
+  },
+  "dependencies": {
+    "node-unrar-js": "2.0.2"
   }
 }

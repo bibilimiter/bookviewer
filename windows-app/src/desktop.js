@@ -51,7 +51,8 @@
   // （ブラウザの File に丸ごと入れると、2GB をこえる本が開けない）
   const REAL_MAX = 64 * 1048576;  // これより小さい切り出し（ページの絵・音声など）は、ふつうの Blob にして渡す
   class LazyFile {
-    constructor(path, start, end, type, name, lastModified) {
+    constructor(path, start, end, type, name, lastModified, whole) {
+      this.whole = !!whole;  // ファイル丸ごとか（一部を切り出したものではないか）
       this.path = path; this.start = start; this.end = end; this.type = type || '';
       this.name = name || ''; this.lastModified = lastModified || 0;
     }
@@ -84,12 +85,42 @@
     }
   }
 
+  // ---------- RAR（.rar・.cbr）を、ZIP と同じように使う ----------
+  // 名前ではなく中身の頭で見分ける（名前が .cbz でも中身が RAR のことがある）。ほどくのは画面の外の係（rar-worker.js）
+  const got = async (p) => { const r = await p; if (r.error) throw new Error(r.error); return r.value; };
+  const isRar = async (b) => { const h = new Uint8Array(await b.slice(0, 6).arrayBuffer()); return [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07].every((c, i) => h[i] === c); };
+  const baseZip = openZip;
+  window.openZip = async function (blob) {
+    if (blob.size < 8 || !(await isRar(blob))) return baseZip(blob);
+    // 1つのファイルになっていれば、そのまま。ほかの ZIP の中に入っている RAR は、いったん外に出す
+    const file = blob instanceof LazyFile && blob.whole ? blob.path : await got(D.rarPut(await blob.arrayBuffer()));
+    const entries = await got(D.rarList(file));
+    if (entries.length && entries.every((e) => e.flags & 1)) throw new Error('パスワードのかかった RAR には対応していません');
+    const take = async (e) => {
+      if (e.flags & 1) throw new Error('パスワードのかかった RAR には対応していません');
+      return got(D.rarGet(file, e.idx));
+    };
+    return {
+      entries,
+      async blob(e, type) {
+        const r = await take(e);
+        const f = new LazyFile(r.path, 0, r.size, type, baseName(e.name), 0, true);
+        return BOOK_RE.test(e.name) ? f : f.slice(0, r.size, type);  // 中に入っている本は、要るところだけ読む
+      },
+      async head(e, n) {
+        if (e.flags & 1) return null;
+        const r = await take(e);
+        return new Uint8Array(D.readRange(r.path, 0, Math.min(n, r.size)));
+      },
+    };
+  };
+
   // 本のファイルを、今のアプリの「本」の形にする（読んだ位置などは、ファイルの場所ごとに覚える）
   function bookItem(full, name, size, mtime, dir) {
     const type = /\.pdf$/i.test(name) ? 'application/pdf' : 'application/zip';
     return {
       id: 'file:' + full, src: 'dir', title: baseName(name), folder: dir, kind: kindOf(name), size, mtime, path: full,
-      handle: { kind: 'file', name, getFile: async () => new LazyFile(full, 0, size, type, name, mtime) },
+      handle: { kind: 'file', name, getFile: async () => new LazyFile(full, 0, size, type, name, mtime, true) },
     };
   }
 
@@ -183,7 +214,7 @@
       const bar = pg.ratio ? `<span class="xp-bar2"><i style="width:${Math.round(pg.ratio * 100)}%"></i></span>` : '';
       return `<div class="xp-row book${pg.ratio >= 1 ? ' done' : ''}" data-i="${i}"><span class="xp-name"><span class="xp-ic">${e.item.kind === 'pdf' ? '📕' : '📗'}</span>${esc(e.name)}</span><span class="xp-pos">${bar}${esc(pg.text)}</span><span>${dateText(e.mtime)}</span><span class="xp-num">${sizeText(e.size)}</span></div>`;
     }).join('');
-    listEl.innerHTML = html || '<p class="xp-empty">' + (X.q ? '「' + esc(X.q) + '」に合うものはありません' : X.cur === PC ? '' : 'このフォルダには、フォルダも本（PDF・ZIP・CBZ）もありません') + '</p>';
+    listEl.innerHTML = html || '<p class="xp-empty">' + (X.q ? '「' + esc(X.q) + '」に合うものはありません' : X.cur === PC ? '' : 'このフォルダには、フォルダも本（PDF・ZIP・CBZ・RAR・CBR）もありません') + '</p>';
     const nb = X.rows.filter((e) => !e.dir).length, nd = X.rows.length - nb;
     $('xpStatus').textContent = (nd ? 'フォルダ ' + nd + ' ・ ' : '') + '本 ' + nb + ' 冊　　BookViewer ' + APP_VERSION + '（Windows版 ' + info.version + '）';
     $('xpFav').textContent = X.favs.includes(X.cur) ? '★' : '☆';
@@ -219,7 +250,11 @@
     if (!(await D.exists(full))) { alert('「' + full + '」が見つかりません（移したか、消したかもしれません）'); X.recent = X.recent.filter((r) => r.p !== full); saveJson('bv_win_recent', X.recent); renderSide(); return; }
     const dir = parentOf(full);
     await go(dir);
-    const e = X.list.find((x) => x.full === full);
+    let e = X.list.find((x) => x.full === full);
+    if (!e) {  // 起動のとき、今のアプリの「本棚を出す」と重なって一覧がまだのことがある：その本だけ直接調べる
+      const r = await D.list(dir), f = r.ok && r.entries.find((x) => !x.dir && join(dir, x.name) === full);
+      if (f) e = { item: bookItem(full, f.name, f.size, f.mtime, dir) };
+    }
     if (e) openBookItem(e.item);
   }
 
@@ -304,6 +339,7 @@
   stage.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'mouse' || R.sel || R.z > 1) return;  // 拡大中は、ドラッグで動かせるように今のまま
     e.stopImmediatePropagation();
+    sideHide();
     if (!$('viewPanel').hidden) closeView();
   }, true);
   stage.addEventListener('click', (e) => {  // PDF の中のリンクは、クリックで開く
@@ -350,7 +386,7 @@
   }, true);
   const panelsOpen = () => ['viewPanel', 'searchPanel', 'markPanel', 'tocPanel'].some((id) => $(id) && !$(id).hidden);
   document.addEventListener('mousemove', (e) => {
-    if (!isFs() || reader.hidden) return;
+    if (!isFs() || reader.hidden || !$('bvtIn').hidden) return;  // 場所を打ちこんでいる間は、そのまま
     if (e.target.closest && e.target.closest('#bvSide')) return;  // 左の一覧の上では、上下のボタンを出さない
     const edge = 70;
     const near = e.clientY < edge || e.clientY > window.innerHeight - edge;
@@ -649,7 +685,7 @@
     if (S.cur == null || S.forBook !== b) { S.forBook = b; sideGo(b ? parentOf(b) : X.cur); }
     else sideGo(S.cur, 'hist');  // 読んだところ・新しい本を出しなおす
   }
-  function sideHide() { clearTimeout(outT); outT = 0; clearTimeout(inT); inT = 0; if (side.hidden) return; sQ.blur(); S.q = ''; sQ.value = ''; side.hidden = true; }
+  function sideHide() { clearTimeout(outT); outT = 0; clearTimeout(inT); inT = 0; S.pin = false; if (side.hidden) return; sQ.blur(); S.q = ''; sQ.value = ''; side.hidden = true; }
   document.addEventListener('mousemove', (e) => {
     if (reader.hidden) return;
     if (side.hidden) {
@@ -659,13 +695,176 @@
       else if (!at && inT) { clearTimeout(inT); inT = 0; }
       return;
     }
-    const away = e.clientX > side.offsetWidth + 30 && document.activeElement !== sQ;
+    if (S.pin && side.contains(e.target)) S.pin = false;
+    const away = !S.pin && e.clientX > side.offsetWidth + 30 && document.activeElement !== sQ;
     if (away && !outT) outT = setTimeout(sideHide, 300);
     else if (!away && outT) { clearTimeout(outT); outT = 0; }
   });
   document.documentElement.addEventListener('mouseleave', () => { clearTimeout(inT); inT = 0; });
   stage.addEventListener('pointerdown', sideHide, true);
   new MutationObserver(() => { if (reader.hidden) sideHide(); }).observe(reader, { attributes: true, attributeFilter: ['hidden'] });
+
+  // ---------- 読む画面の上の段：← → ↑、場所の欄、よく使う切りかえボタン ----------
+  const topBar = $('topBar');
+  const svg = (d) => '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="' + d + '"/></svg>';
+  const IC = {
+    back: 'M19 12H5M11 18l-6-6 6-6', fwd: 'M5 12h14M13 6l6 6-6 6', up: 'M12 19V5M6 11l6-6 6 6',
+    two: 'M3 5h9v14H3zM12 5h9v14h-9z', one: 'M7 4h10v16H7z', rtl: 'M20 8H5M9 4L5 8l4 4M12 17h8', ltr: 'M4 8h15M15 4l4 4-4 4M4 17h8',
+    crop: 'M6 2v16h16M2 6h16v16', fit: 'M3 5v14M21 5v14M7 12h10M10 9l-3 3 3 3M14 9l3 3-3 3',
+  };
+  const navL = document.createElement('div'); navL.className = 'bvt-g';
+  navL.innerHTML = `<button class="bvt-b" id="bvtBack">${svg(IC.back)}</button><button class="bvt-b" id="bvtFwd">${svg(IC.fwd)}</button><button class="bvt-b" id="bvtUp">${svg(IC.up)}</button>`;
+  const pathBox = document.createElement('div'); pathBox.className = 'bvt-path';
+  pathBox.innerHTML = '<div class="bvt-crumbs" id="bvtCrumbs" title="何も書いていない所を押すと、場所を打ちこめます（Ctrl＋L）"></div><input id="bvtIn" hidden spellcheck="false"><button class="bvt-star" id="bvtFav"></button>';
+  const navR = document.createElement('div'); navR.className = 'bvt-g bvt-view';
+  navR.innerHTML = '<button class="bvt-b" id="bvtSpread"></button><button class="bvt-b" id="bvtDir"></button>' +
+    `<button class="bvt-b" id="bvtCrop">${svg(IC.crop)}</button><button class="bvt-b" id="bvtFit">${svg(IC.fit)}</button><span class="bvt-sep"></span>`;
+  topBar.prepend(navL, pathBox, navR);
+  $('viewBtn').before(Object.assign(document.createElement('span'), { className: 'bvt-sep' }));
+  topBar.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });  // 押したあとも、キーは読む画面のまま使えるように
+
+  // 前に見ていた本（← →）。あとから別の本をダブルクリックして開いても残るように、窓を閉じるまで覚えておく
+  const H = (() => { try { return JSON.parse(sessionStorage.getItem('bv_win_hist')) || { a: [], i: -1 }; } catch (e) { return { a: [], i: -1 }; } })();
+  const histName = (p) => (p ? '：' + nameOf(p) : '');
+  function syncHist() {
+    try { sessionStorage.setItem('bv_win_hist', JSON.stringify(H)); } catch (e) { }
+    $('bvtBack').disabled = H.i <= 0; $('bvtFwd').disabled = H.i >= H.a.length - 1;
+    $('bvtBack').title = '前に見ていた本へもどる（Alt＋←）' + histName(H.a[H.i - 1]);
+    $('bvtFwd').title = '次の本へ進む（Alt＋→）' + histName(H.a[H.i + 1]);
+  }
+  function addHist(p) {
+    if (!p || H.a[H.i] === p) return;
+    H.a = H.a.slice(0, H.i + 1).concat([p]).slice(-50); H.i = H.a.length - 1;
+  }
+  // 場所から本を開く（読む画面のまま切りかえる）。開けたら true
+  async function switchTo(full) {
+    const dir = parentOf(full), res = await D.list(dir);
+    const e = res.ok && res.entries.find((x) => !x.dir && join(dir, x.name) === full);
+    if (!e) { toast('見つかりません（移したか、消したかもしれません）', 2500); return false; }
+    sideHide();
+    await sideOpen(bookItem(full, e.name, e.size, e.mtime, dir));
+    S.forBook = null;  // 左の一覧は、次に出すとき新しい本のフォルダから
+    return true;
+  }
+  let moving = false;
+  async function histGo(d) {
+    const i = H.i + d;
+    if (moving || i < 0 || i >= H.a.length) return;
+    moving = true;
+    const old = H.i;
+    H.i = i;  // 先に動かしておくと、開いたときに新しい記録が増えない
+    try { if (!(await switchTo(H.a[i]))) { H.a.splice(i, 1); H.i = d < 0 ? old - 1 : old; } } finally { moving = false; syncHist(); }
+  }
+  $('bvtBack').onclick = () => histGo(-1);
+  $('bvtFwd').onclick = () => histGo(1);
+  $('bvtUp').onclick = () => history.back();
+
+  // 場所の欄
+  const crumbs = $('bvtCrumbs'), pathIn = $('bvtIn');
+  function syncPath() {
+    const b = curBook();
+    if (!b || !pathIn.hidden) return;
+    const dir = parentOf(b), parts = [];
+    for (let p = dir; p; p = parentOf(p)) parts.unshift(p);
+    const vol = R.item.parent && !R.item.single ? R.item.title : '';
+    crumbs.innerHTML = '<span class="xp-crumb bvt-more" hidden>…</span><span class="xp-gt" hidden>›</span>' +
+      parts.map((p) => `<span class="xp-crumb" data-dir="${esc(p)}" title="${esc(p)}">${esc(nameOf(p))}</span><span class="xp-gt">›</span>`).join('') +
+      `<span class="xp-crumb bvt-file" data-file="1" title="${esc(b)}">${esc(nameOf(b))}</span>` +
+      (vol ? `<span class="xp-gt">›</span><span class="xp-crumb bvt-file" data-vol="1" title="巻の一覧を出す">${esc(vol)}</span>` : '');
+    // 入りきらないときは、上のフォルダから「…」にまとめる
+    crumbs.classList.add('measure');
+    const more = crumbs.querySelector('.bvt-more');
+    for (const c of crumbs.querySelectorAll('[data-dir]')) {
+      if (crumbs.scrollWidth <= crumbs.clientWidth) break;
+      c.hidden = c.nextElementSibling.hidden = true;
+      more.hidden = more.nextElementSibling.hidden = false;
+      more.dataset.go = c.dataset.dir; more.title = c.dataset.dir;
+    }
+    crumbs.classList.remove('measure');
+    const fav = X.favs.includes(dir);
+    $('bvtFav').textContent = fav ? '★' : '☆';
+    $('bvtFav').title = '「' + nameOf(dir) + '」を、よく使う場所' + (fav ? 'からはずす' : 'に入れる');
+    $('bvtUp').title = vol ? '巻の一覧にもどる（Esc）' : '本を閉じて、このフォルダを出す（Esc）';
+  }
+  // 左の一覧を、このフォルダで出す（マウスが一覧に入るまでは隠さない）
+  async function sideAt(dir) {
+    if (!X.places) return;
+    closeView(); closeSearch(); closeMarks(); closeToc();
+    S.pin = true; S.forBook = curBook(); side.hidden = false;
+    await sideGo(dir);
+    const on = sList.querySelector('.bvs-it.on'); if (on) on.scrollIntoView({ block: 'center' });
+    coverJobs();
+  }
+  crumbs.addEventListener('click', (e) => {
+    const c = e.target.closest('.xp-crumb');
+    if (!c) { editBookPath(); return; }
+    if (c.dataset.vol) history.back();
+    else sideAt(c.dataset.file ? parentOf(curBook()) : c.dataset.dir || c.dataset.go);
+  });
+  function editBookPath() {
+    if (!curBook()) return;
+    sideHide();
+    crumbs.hidden = true; pathIn.hidden = false; pathIn.value = curBook(); pathIn.focus(); pathIn.select();
+  }
+  pathIn.addEventListener('blur', () => { pathIn.hidden = true; crumbs.hidden = false; syncPath(); });
+  pathIn.addEventListener('keydown', async (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') { e.preventDefault(); pathIn.blur(); return; }
+    if (e.key !== 'Enter' || e.isComposing) return;
+    let v = pathIn.value.trim().replace(/^"|"$/g, '');
+    pathIn.blur();
+    if (X.sep === '\\') { v = v.replace(/\//g, '\\'); if (/^[A-Za-z]:$/.test(v)) v += '\\'; }
+    if (!isRoot(v)) v = v.replace(/[\\/]+$/, '');
+    if (!v || v === curBook()) return;
+    if (!(await D.exists(v))) { toast('「' + v + '」は見つかりません', 2500); return; }
+    if ((await D.list(v)).ok) sideAt(v);
+    else if (BOOK_RE.test(v)) switchTo(v);
+    else toast('開けるのは PDF・ZIP・CBZ・RAR・CBR だけです', 2500);
+  });
+  $('bvtFav').onclick = () => {
+    const dir = parentOf(curBook()), had = X.favs.includes(dir);
+    X.favs = had ? X.favs.filter((p) => p !== dir) : X.favs.concat([dir]);
+    saveJson('bv_win_favs', X.favs);
+    toast('「' + nameOf(dir) + '」を、よく使う場所' + (had ? 'からはずしました' : 'に入れました'));
+    syncPath(); if (!side.hidden) sideTree();
+  };
+
+  // 切りかえボタン（中身は「読み方の設定」と同じ）
+  $('bvtSpread').onclick = () => { if (!R.src) return; R.opt.spread = isSpread() ? 'single' : 'double'; saveOpt(); show(R.pos); };
+  $('bvtDir').onclick = () => { if (R.src) $('dirBtn').click(); };
+  $('bvtCrop').onclick = () => { if (R.src) $('cropBtn').click(); };
+  $('bvtFit').onclick = () => { if (R.src) $('fitBtn').click(); };
+  function syncView() {
+    const o = R.opt, two = isSpread(), rtl = o.dir === 'rtl';
+    const set = (id, on, title, icon) => { const b = $(id); b.classList.toggle('on', on); b.title = title; if (icon && b.dataset.i !== icon) { b.dataset.i = icon; b.innerHTML = svg(IC[icon]); } };
+    set('bvtSpread', two, two ? '今は見開き（押すと1ページ）' : '今は1ページ（押すと見開き）', two ? 'two' : 'one');
+    $('bvtSpread').disabled = !!o.fit;
+    set('bvtDir', rtl, rtl ? '今は右開き（押すと左開き）' : '今は左開き（押すと右開き）', rtl ? 'rtl' : 'ltr');
+    set('bvtCrop', !!o.crop, o.crop ? '今は余白を切っている（押すと切らない）' : 'まわりの余白を切って、大きく出す');
+    set('bvtFit', !!o.fit, o.fit ? '今は横幅に合わせている（押すとページ全体）' : 'ページを横幅に合わせる');
+  }
+  function syncTitle() {
+    const b = !reader.hidden && curBook();
+    document.title = b ? nameOf(b) + (R.src && R.view ? '（' + $('pageNo').textContent + '）' : '') + ' - BookViewer' : 'BookViewer';
+  }
+  const baseBars = updateBars;
+  window.updateBars = function () { baseBars(); syncView(); syncTitle(); };
+  const baseOpen = openBook;
+  window.openBook = async function (item, noPush) {
+    const p = baseOpen(item, noPush);
+    if (!pathIn.hidden) pathIn.blur();
+    syncHist(); syncPath(); syncView();
+    document.title = nameOf(curBook()) + ' - BookViewer';
+    await p;
+    if (R.item === item && R.open && R.src) { addHist(curBook()); syncHist(); }
+  };
+  new MutationObserver(() => { if (reader.hidden) { if (!pathIn.hidden) pathIn.blur(); syncTitle(); } }).observe(reader, { attributes: true, attributeFilter: ['hidden'] });
+  new ResizeObserver(syncPath).observe(pathBox);  // 窓の幅や、右のボタンの数が変わったとき
+  document.addEventListener('keydown', (e) => {
+    if (reader.hidden) return;
+    if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); histGo(e.key === 'ArrowLeft' ? -1 : 1); }
+    else if (e.ctrlKey && (e.key === 'l' || e.key === 'L')) { e.preventDefault(); editBookPath(); }
+  });
 
   // ---------- はじめに ----------
   (async () => {

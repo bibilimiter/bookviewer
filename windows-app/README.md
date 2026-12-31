@@ -5,7 +5,8 @@
 
 - 本棚のかわりに、エクスプローラー風の本を選ぶ画面（`src/desktop.js`・`src/desktop.css`。フォルダの中身は main.js の bv:list で読む）。本の id は `file:<フルパス>`
 - 本を開いたまま閉じたら、次の起動でそのページ（ブラウザ版 v47 の bv_last をそのまま使う）
-- エクスプローラーでダブルクリックした PDF・ZIP・CBZ を開く（`src/preload.js`・`src/desktop.js`）
+- エクスプローラーでダブルクリックした PDF・ZIP・CBZ・RAR・CBR を開く（`src/preload.js`・`src/desktop.js`）
+- RAR を読む（`src/rar.js`・`src/rar-worker.js`。部品は node-unrar-js（MIT）と、その中の UnRAR（RAR を読むためだけに使う。RAR を作るソフトを作るのには使えない））
 - 起動すると、この人の「プログラムから開く」に BookViewer を登録（HKCU、管理者不要）。はじめての起動でスタートメニューとデスクトップにショートカット
 
 ## 作り方

@@ -32,6 +32,12 @@ fs.writeFileSync(path.join(OUT, 'index.html'), html);
 let app = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
 must(app, CDN + 'pdf.worker.min.js', 'app.js');
 app = app.split(CDN + 'pdf.worker.min.js').join(new URL('lib/pdf.worker.min.js', 'app://bookviewer/').href);
+// Windows版だけ、RAR（.rar・.cbr）も本として扱う
+for (const [a, b] of [
+  ["const BOOK_RE = /\\.(zip|cbz|pdf)$/i;", "const BOOK_RE = /\\.(zip|cbz|pdf|rar|cbr)$/i;"],
+  ["replace(/(\\.book)?\\.(zip|cbz|pdf)$/i, '')", "replace(/(\\.book)?\\.(zip|cbz|pdf|rar|cbr)$/i, '')"],
+  ["'ZIP の中に画像がありません'", "'この本の中に画像がありません'"],
+]) { must(app, a, 'app.js'); app = app.replace(a, () => b); }
 fs.writeFileSync(path.join(OUT, 'app.js'), app);
 
 const ver = (app.match(/APP_VERSION = '([^']+)'/) || [])[1] || '?';
