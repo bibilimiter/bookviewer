@@ -480,8 +480,8 @@
   new MutationObserver(() => { if (reader.hidden || reader.classList.contains('hideui')) hidePreview(); }).observe(reader, { attributes: true, attributeFilter: ['hidden', 'class'] });
 
   // ---------- 読む画面の左はしの一覧：カーソルを左はしに寄せると出て、離すと隠れる ----------
-  // 左：フォルダ（開いてたどれる）、右：そのフォルダの本を表紙つきで。1回押すと、読む画面のまま、その本に切りかわる
-  const S = { cur: null, list: [], rows: [], back: [], fwd: [], q: '', exp: new Set(), kids: new Map(), token: 0, forBook: null, urls: [], jobs: [], busy: false, bad: new Set() };
+  // 左：フォルダ（開いてたどれる）、右：そのフォルダの本を1冊1行で。1回押すと、読む画面のまま、その本に切りかわる
+  const S = { cur: null, list: [], rows: [], back: [], fwd: [], q: '', exp: new Set(), kids: new Map(), token: 0, forBook: null };
   const side = document.createElement('div');
   side.id = 'bvSide'; side.hidden = true;
   side.innerHTML = `
@@ -540,12 +540,7 @@
     }
   }
   const SORTS = [['name', '名前'], ['date', '日付'], ['size', '大きさ'], ['pos', '読んだ順']];
-  const seen = new IntersectionObserver((es) => {  // 見えている本の表紙だけ作る
-    for (const e of es) if (e.isIntersecting) { seen.unobserve(e.target); sideCover(e.target); }
-  }, { root: sList, rootMargin: '150px' });
   function sideRender(msg) {
-    seen.disconnect(); S.jobs = [];
-    S.urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
     sq('.bvs-path').textContent = S.cur === PC ? 'PC' : S.cur; sq('.bvs-path').title = S.cur || 'PC';
     sq('[data-a=back]').disabled = !S.back.length; sq('[data-a=fwd]').disabled = !S.fwd.length; sq('[data-a=up]').disabled = S.cur === PC;
     sq('.bvs-sort').textContent = (SORTS.find((s) => s[0] === X.sort.k) || SORTS[0])[1];
@@ -553,50 +548,21 @@
     S.rows = msg ? [] : sorted(S.list, S.q);
     const cur = curBook();
     sList.innerHTML = S.rows.map((e, i) => (e.dir
-      ? `<div class="bvs-it" data-i="${i}"><div class="bvs-cv fd">${e.drive ? '💽' : '📁'}</div><div class="bvs-nm"><b>${esc(e.drive ? driveName(e.name) : e.name)}</b></div></div>`
-      : `<div class="bvs-it bk${e.full === cur ? ' on' : ''}" data-i="${i}" title="${esc(e.name)}"><div class="bvs-cv">${e.item.kind === 'pdf' ? '📕' : '📗'}</div><div class="bvs-nm"><b>${esc(e.name)}</b><span class="bvs-sm">${dateText(e.mtime)}　${sizeText(e.size)}</span><span class="bvs-pg"></span><div class="bvs-pb"><i></i></div></div></div>`)).join('')
+      ? `<div class="bvs-it" data-i="${i}" title="${esc(e.name)}"><span class="bvs-ic">${e.drive ? '💽' : '📁'}</span><b>${esc(e.drive ? driveName(e.name) : e.name)}</b></div>`
+      : `<div class="bvs-it bk${e.full === cur ? ' on' : ''}" data-i="${i}" title="${esc(e.name)}\n${dateText(e.mtime)}　${sizeText(e.size)}"><span class="bvs-ic">${e.item.kind === 'pdf' ? '📕' : '📗'}</span>${longName(e.name)}${sideProgress(e.item)}</div>`)).join('')
       || '<p class="xp-empty">' + esc(msg || (S.q ? '合うものはありません' : 'フォルダも本もありません')) + '</p>';
-    sList.querySelectorAll('.bk').forEach((el) => { sideProgress(el, null); seen.observe(el); });
   }
-  function sideProgress(el, c) {
-    const it = S.rows[+el.dataset.i].item, pos = loadJson('bv_pos_' + it.id, null);
-    let pg = progressOf(it, c && !c.set && !c.listen ? c.n : 0);
-    if (c && c.listen) pg = { text: '🎧 聞く本', ratio: 0 };
-    else if ((c && c.set) || (pos && pos.vol)) pg = { text: (c ? '全' + c.n + '巻・' : '') + (pos && pos.vol ? '「' + baseName(pos.vol) + '」まで' : '未読'), ratio: 0 };
-    el.querySelector('.bvs-pg').textContent = pg.text;
-    el.querySelector('.bvs-pb i').style.width = Math.round(pg.ratio * 100) + '%';
-    el.classList.toggle('done', pg.ratio >= 1);
+  // 長い題名は、うしろの巻の番号が見えるように、まん中を「…」にする
+  function longName(n) {
+    const c = [...n], t = c.length > 24 ? 12 : 0;
+    return '<b>' + esc(c.slice(0, c.length - t).join('')) + '</b>' + (t ? '<b class="tl">' + esc(c.slice(-t).join('')) + '</b>' : '');
   }
-  async function sideCover(el) {
-    const it = S.rows[+el.dataset.i].item, stamp = it.size + ':' + it.mtime;
-    let c = null;
-    try { c = await dbGet('covers', it.id); } catch (e) { }
-    if (!el.isConnected) return;
-    if (c && c.stamp === stamp) putCover(el, c);
-    else if (!S.bad.has(it.id + stamp)) { S.jobs.push({ el, it, stamp }); coverJobs(); }
-  }
-  function putCover(el, c) {
-    if (!el.isConnected) return;
-    sideProgress(el, c);
-    if (!c.blob) return;
-    const u = URL.createObjectURL(c.blob), img = new Image();
-    S.urls.push(u); img.src = u; img.draggable = false;
-    el.querySelector('.bvs-cv').replaceChildren(img);
-  }
-  async function coverJobs() {  // 1冊ずつ作る。一覧を隠している間は休む
-    if (S.busy) return;
-    S.busy = true;
-    while (S.jobs.length && !side.hidden) {
-      const j = S.jobs.shift();
-      if (!j.el.isConnected) continue;
-      try {
-        const c = await makeCover(await j.it.handle.getFile(), j.it.kind);
-        c.stamp = j.stamp;
-        await dbPut('covers', j.it.id, c);
-        putCover(j.el, c);
-      } catch (e) { S.bad.add(j.it.id + j.stamp); }
-    }
-    S.busy = false;
+  // 右はしに、どこまで読んだか（まだの本は何も出さない）
+  function sideProgress(it) {
+    const pos = loadJson('bv_pos_' + it.id, null);
+    if (!pos) return '';
+    const pg = progressOf(it), text = pos.vol ? '「' + baseName(pos.vol) + '」まで' : pg.text;
+    return `<span class="bvs-pg${!pos.vol && pg.ratio >= 1 ? ' done' : ''}">${esc(text)}</span>`;
   }
 
   // 読む画面のまま、別の本に切りかえる
@@ -793,7 +759,6 @@
     S.pin = true; S.forBook = curBook(); side.hidden = false;
     await sideGo(dir);
     const on = sList.querySelector('.bvs-it.on'); if (on) on.scrollIntoView({ block: 'center' });
-    coverJobs();
   }
   crumbs.addEventListener('click', (e) => {
     const c = e.target.closest('.xp-crumb');

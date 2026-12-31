@@ -70,19 +70,14 @@ body.bv-win:not(.bv-fs) #bvSide { top: var(--bvTop, 56px); bottom: var(--bvBot, 
 .bvs-t.on { background: #1e3a5f; }
 .bvs-tw { display: inline-block; width: 18px; text-align: center; color: #9ca3af; }
 .bvs-list { flex: 1; min-width: 0; overflow-y: auto; }
-.bvs-it { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-bottom: 1px solid #263042; border-left: 4px solid transparent; cursor: pointer; }
+.bvs-it { display: flex; align-items: center; height: 28px; padding: 0 10px 0 6px; border-left: 4px solid transparent; cursor: pointer; }
 .bvs-it:hover { background: #1f2a3c; }
 .bvs-it.on { background: #1e3a5f; border-left-color: #3b82f6; }
-.bvs-cv { width: 52px; height: 72px; flex-shrink: 0; border-radius: 3px; background: #273449; display: grid; place-items: center; font-size: 24px; overflow: hidden; }
-.bvs-cv.fd { height: 44px; }
-.bvs-cv img { width: 52px; height: 72px; object-fit: contain; display: block; }
-.bvs-nm { flex: 1; min-width: 0; }
-.bvs-nm b { font-weight: 500; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.bvs-sm, .bvs-pg { display: block; font-size: 12px; color: #9ca3af; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bvs-pb { height: 4px; border-radius: 2px; background: #374151; margin-top: 3px; overflow: hidden; }
-.bvs-pb i { display: block; height: 100%; width: 0; background: #3b82f6; }
-.bvs-it.done .bvs-pb i { background: #34d399; }
-.bvs-it.done .bvs-pg { color: #34d399; }
+.bvs-ic { width: 24px; flex-shrink: 0; text-align: center; margin-right: 5px; }
+.bvs-it b { flex: 0 1 auto; min-width: 0; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bvs-it b.tl { flex-shrink: 0; white-space: pre; }
+.bvs-pg { flex-shrink: 0; max-width: 40%; margin-left: auto; padding-left: 10px; font-size: 12px; color: #9ca3af; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bvs-pg.done { color: #34d399; }
 #reader:has(#bvSide:not([hidden])) ~ .clock { display: none !important; }  /* 一覧のボタンに時計が重ならないように */
 
 /* 読む画面の上の段：← → ↑、場所の欄、切りかえボタン */
