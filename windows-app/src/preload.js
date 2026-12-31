@@ -43,6 +43,8 @@ contextBridge.exposeInMainWorld('bvDesktop', {
   rarList: (f) => ipcRenderer.invoke('bv:rarList', f),
   rarGet: (f, i) => ipcRenderer.invoke('bv:rarGet', f, i),
   rarPut: (b) => ipcRenderer.invoke('bv:rarPut', b),
+  fileIcons: () => ipcRenderer.invoke('bv:fileIcons'),
+  shellIcons: (p) => ipcRenderer.invoke('bv:shellIcons', p),
   exists: (f) => ipcRenderer.invoke('bv:exists', f),
   showInFolder: (f) => ipcRenderer.send('bv:showInFolder', f),
 });

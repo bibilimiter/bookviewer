@@ -8,6 +8,7 @@ const fs = require('fs');
 const { pathToFileURL } = require('url');
 const { execFile } = require('child_process');
 const rar = require('./rar');
+require('./icons');
 
 const BOOK_RE = /\.(pdf|zip|cbz|rar|cbr)$/i;
 const WEB = path.join(__dirname, '..', 'web');

@@ -151,16 +151,32 @@
   lib.prepend(xp);
   const listEl = xp.querySelector('#xpList');
 
+  // ---------- Windows のシステムのアイコン（もらうまで・もらえないときは絵文字） ----------
+  const ICONS = {};
+  const icon = (key, alt) => (ICONS[key] ? '<img class="wi" src="' + ICONS[key] + '" alt="" draggable="false">' : alt);
+  const bookIcon = (name) => icon('.' + name.split('.').pop().toLowerCase(), /\.pdf$/i.test(name) ? '📕' : '📗');
+  const dirIcon = () => icon('dir', '📁');
+  const placeIcon = (p, alt) => icon('p:' + p, alt);
+  async function loadIcons() {
+    const P = X.places, places = [P.desktop, P.documents, P.downloads].concat(P.drives || []).filter(Boolean);
+    const add = async (p) => {
+      try { Object.assign(ICONS, await p); } catch (e) { return; }
+      if (X.cur != null) { renderSide(); if (!lib.hidden) renderList(); }
+      if (!side.hidden) { sideTree(); sideRender(); }
+    };
+    await Promise.all([add(D.fileIcons()), add(D.shellIcons(places))]);
+  }
+
   // ---------- 左の欄 ----------
   function renderSide() {
     const P = X.places || {};
     const sec = (title, rows) => (rows.length ? '<div class="xp-st">' + title + '</div>' + rows.join('') : '');
     const row = (p, icon, label, cls) => `<div class="xp-si${cls ? ' ' + cls : ''}${X.cur === p ? ' on' : ''}" data-go="${esc(p)}" title="${esc(p || 'PC')}"><span class="xp-ic">${icon}</span>${esc(label)}</div>`;
     const quick = [['desktop', '🖥️', 'デスクトップ'], ['documents', '📄', 'ドキュメント'], ['downloads', '⬇️', 'ダウンロード']]
-      .filter(([k]) => P[k]).map(([k, i, l]) => row(P[k], i, l));
-    const favs = X.favs.map((p) => row(p, '⭐', nameOf(p)));
-    const drives = [row(PC, '💻', 'PC')].concat((P.drives || []).map((d) => row(d, '💽', X.sep === '\\' ? 'ドライブ (' + d.slice(0, 2) + ')' : d)));
-    const rec = X.recent.slice(0, 12).map((r) => `<div class="xp-si xp-rec" data-open="${esc(r.p)}" title="${esc(r.p)}"><span class="xp-ic">${/\.pdf$/i.test(r.p) ? '📕' : '📗'}</span>${esc(baseName(r.p.split(/[\\/]/).pop()))}</div>`);
+      .filter(([k]) => P[k]).map(([k, i, l]) => row(P[k], placeIcon(P[k], i), l));
+    const favs = X.favs.map((p) => row(p, icon('dir', '⭐'), nameOf(p)));
+    const drives = [row(PC, icon('pc', '💻'), 'PC')].concat((P.drives || []).map((d) => row(d, placeIcon(d, '💽'), X.sep === '\\' ? 'ドライブ (' + d.slice(0, 2) + ')' : d)));
+    const rec = X.recent.slice(0, 12).map((r) => `<div class="xp-si xp-rec" data-open="${esc(r.p)}" title="${esc(r.p)}"><span class="xp-ic">${bookIcon(r.p)}</span>${esc(baseName(r.p.split(/[\\/]/).pop()))}</div>`);
     $('xpSide').innerHTML = sec('よく使う場所', quick.concat(favs)) + sec('PC', drives) + sec('最近読んだ本', rec);
   }
   $('xpSide').addEventListener('click', (e) => {
@@ -209,10 +225,10 @@
     xp.querySelectorAll('#xpHead span').forEach((s) => { s.classList.toggle('on', s.dataset.k === X.sort.k); s.dataset.d = X.sort.d > 0 ? '▲' : '▼'; });
     if (err) { listEl.innerHTML = '<p class="xp-empty">' + esc(err) + '</p>'; $('xpStatus').textContent = ''; return; }
     const html = X.rows.map((e, i) => {
-      if (e.dir) return `<div class="xp-row dir" data-i="${i}"><span class="xp-name"><span class="xp-ic">${e.drive ? '💽' : '📁'}</span>${esc(e.drive && X.sep === '\\' ? 'ドライブ (' + e.name.slice(0, 2) + ')' : e.name)}</span><span></span><span>${dateText(e.mtime)}</span><span></span></div>`;
+      if (e.dir) return `<div class="xp-row dir" data-i="${i}"><span class="xp-name"><span class="xp-ic">${e.drive ? placeIcon(e.name, '💽') : dirIcon()}</span>${esc(e.drive && X.sep === '\\' ? 'ドライブ (' + e.name.slice(0, 2) + ')' : e.name)}</span><span></span><span>${dateText(e.mtime)}</span><span></span></div>`;
       const pg = progressOf(e.item);
       const bar = pg.ratio ? `<span class="xp-bar2"><i style="width:${Math.round(pg.ratio * 100)}%"></i></span>` : '';
-      return `<div class="xp-row book${pg.ratio >= 1 ? ' done' : ''}" data-i="${i}"><span class="xp-name"><span class="xp-ic">${e.item.kind === 'pdf' ? '📕' : '📗'}</span>${esc(e.name)}</span><span class="xp-pos">${bar}${esc(pg.text)}</span><span>${dateText(e.mtime)}</span><span class="xp-num">${sizeText(e.size)}</span></div>`;
+      return `<div class="xp-row book${pg.ratio >= 1 ? ' done' : ''}" data-i="${i}"><span class="xp-name"><span class="xp-ic">${bookIcon(e.name)}</span>${esc(e.name)}</span><span class="xp-pos">${bar}${esc(pg.text)}</span><span>${dateText(e.mtime)}</span><span class="xp-num">${sizeText(e.size)}</span></div>`;
     }).join('');
     listEl.innerHTML = html || '<p class="xp-empty">' + (X.q ? '「' + esc(X.q) + '」に合うものはありません' : X.cur === PC ? '' : 'このフォルダには、フォルダも本（PDF・ZIP・CBZ・RAR・CBR）もありません') + '</p>';
     const nb = X.rows.filter((e) => !e.dir).length, nd = X.rows.length - nb;
@@ -500,13 +516,13 @@
     const P = X.places || {};
     const row = (p, label, icon, lv, fold) => `<div class="bvs-t${S.cur === p ? ' on' : ''}" data-go="${esc(p)}" title="${esc(p)}" style="padding-left:${6 + lv * 14}px"><span class="bvs-tw"${fold ? ` data-exp="${esc(p)}"` : ''}>${fold ? (S.exp.has(p) ? '▾' : '▸') : ''}</span>${icon} ${esc(label)}</div>`;
     const walk = (p, label, icon, lv) => row(p, label, icon, lv, true) +
-      (S.exp.has(p) ? (S.kids.get(p) || []).map((n) => walk(join(p, n), n, '📁', lv + 1)).join('') : '');
+      (S.exp.has(p) ? (S.kids.get(p) || []).map((n) => walk(join(p, n), n, dirIcon(), lv + 1)).join('') : '');
     const quick = [['desktop', '🖥️', 'デスクトップ'], ['documents', '📄', 'ドキュメント'], ['downloads', '⬇️', 'ダウンロード']]
-      .filter(([k]) => P[k]).map(([k, i, l]) => row(P[k], l, i, 0)).concat(X.favs.map((p) => row(p, nameOf(p), '⭐', 0)));
-    const rec = X.recent.slice(0, 8).map((r) => `<div class="bvs-t" data-open="${esc(r.p)}" title="${esc(r.p)}"><span class="bvs-tw"></span>${/\.pdf$/i.test(r.p) ? '📕' : '📗'} ${esc(baseName(r.p.split(/[\\/]/).pop()))}</div>`);
+      .filter(([k]) => P[k]).map(([k, i, l]) => row(P[k], l, placeIcon(P[k], i), 0)).concat(X.favs.map((p) => row(p, nameOf(p), icon('dir', '⭐'), 0)));
+    const rec = X.recent.slice(0, 8).map((r) => `<div class="bvs-t" data-open="${esc(r.p)}" title="${esc(r.p)}"><span class="bvs-tw"></span>${bookIcon(r.p)} ${esc(baseName(r.p.split(/[\\/]/).pop()))}</div>`);
     const y = sTree.scrollTop;
     sTree.innerHTML = '<div class="xp-st">よく使う場所</div>' + quick.join('') + '<div class="xp-st">PC</div>' +
-      (P.drives || []).map((d) => walk(d, driveName(d), '💽', 0)).join('') + (rec.length ? '<div class="xp-st">最近読んだ本</div>' + rec.join('') : '');
+      (P.drives || []).map((d) => walk(d, driveName(d), placeIcon(d, '💽'), 0)).join('') + (rec.length ? '<div class="xp-st">最近読んだ本</div>' + rec.join('') : '');
     sTree.scrollTop = y;
   }
   async function loadKids(p) {
@@ -548,8 +564,8 @@
     S.rows = msg ? [] : sorted(S.list, S.q);
     const cur = curBook();
     sList.innerHTML = S.rows.map((e, i) => (e.dir
-      ? `<div class="bvs-it" data-i="${i}" title="${esc(e.name)}"><span class="bvs-ic">${e.drive ? '💽' : '📁'}</span><b>${esc(e.drive ? driveName(e.name) : e.name)}</b></div>`
-      : `<div class="bvs-it bk${e.full === cur ? ' on' : ''}" data-i="${i}" title="${esc(e.name)}\n${dateText(e.mtime)}　${sizeText(e.size)}"><span class="bvs-ic">${e.item.kind === 'pdf' ? '📕' : '📗'}</span>${longName(e.name)}${sideProgress(e.item)}</div>`)).join('')
+      ? `<div class="bvs-it" data-i="${i}" title="${esc(e.name)}"><span class="bvs-ic">${e.drive ? placeIcon(e.name, '💽') : dirIcon()}</span><b>${esc(e.drive ? driveName(e.name) : e.name)}</b></div>`
+      : `<div class="bvs-it bk${e.full === cur ? ' on' : ''}" data-i="${i}" title="${esc(e.name)}\n${dateText(e.mtime)}　${sizeText(e.size)}"><span class="bvs-ic">${bookIcon(e.name)}</span>${longName(e.name)}${sideProgress(e.item)}</div>`)).join('')
       || '<p class="xp-empty">' + esc(msg || (S.q ? '合うものはありません' : 'フォルダも本もありません')) + '</p>';
   }
   // 長い題名は、うしろの巻の番号が見えるように、まん中を「…」にする
@@ -835,6 +851,7 @@
   (async () => {
     X.places = await D.places();
     X.sep = X.places.sep;
+    loadIcons();
     const f = D.launchFile();  // ダブルクリックした本（または、前回開いたまま終えた本）
     let start = loadJson('bv_win_dir', null);
     if (start == null || (start !== PC && !(await D.exists(start)))) start = X.places.documents || PC;

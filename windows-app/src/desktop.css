@@ -104,3 +104,6 @@ body.bv-win #topBar > .btn[hidden] { display: none; }
 body.bv-win #viewPanel { top: 52px; }
 @media (max-width: 820px) { .bvt-view { display: none; } }
 @media (max-width: 520px) { #bvtFwd, .bvt-sep { display: none; } }
+
+/* Windows のシステムのアイコン */
+.wi { width: 18px; height: 18px; vertical-align: -4px; object-fit: contain; }
