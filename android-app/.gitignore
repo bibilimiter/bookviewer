@@ -1,0 +1,10 @@
+node_modules/
+build/
+app/build/
+.gradle/
+app/src/main/assets/
+local.properties
+keystore.properties
+*.jks
+*.keystore
+dist/
