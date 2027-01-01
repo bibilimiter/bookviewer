@@ -398,7 +398,7 @@
   // F11：画面いっぱいの切りかえ。Esc：画面いっぱいをやめる
   document.addEventListener('keydown', (e) => {
     if (e.key === 'F11') { e.preventDefault(); if (!reader.hidden || (window.LISTEN && LISTEN.isOpen())) toggleFull(); }
-    else if (e.key === 'Escape' && isFs()) { e.preventDefault(); document.exitFullscreen().catch(() => { }); }
+    else if (e.key === 'Escape' && isFs() && !$('bvProp').open && $('bvMenu').hidden) { e.preventDefault(); document.exitFullscreen().catch(() => { }); }
   }, true);
   const panelsOpen = () => ['viewPanel', 'searchPanel', 'markPanel', 'tocPanel'].some((id) => $(id) && !$(id).hidden);
   document.addEventListener('mousemove', (e) => {
@@ -669,7 +669,7 @@
   }
   function sideHide() { clearTimeout(outT); outT = 0; clearTimeout(inT); inT = 0; S.pin = false; if (side.hidden) return; sQ.blur(); S.q = ''; sQ.value = ''; side.hidden = true; }
   document.addEventListener('mousemove', (e) => {
-    if (reader.hidden) return;
+    if (reader.hidden || $('bvProp').open) return;
     if (side.hidden) {
       const inBar = e.target.closest && e.target.closest('#topBar, #bottomBar');
       const at = e.clientX <= 60 && !e.buttons && !inBar && !R.sel && !panelsOpen();
@@ -692,6 +692,7 @@
   const IC = {
     back: 'M19 12H5M11 18l-6-6 6-6', fwd: 'M5 12h14M13 6l6 6-6 6', up: 'M12 19V5M6 11l6-6 6 6',
     two: 'M3 5h9v14H3zM12 5h9v14h-9z', one: 'M7 4h10v16H7z', rtl: 'M20 8H5M9 4L5 8l4 4M12 17h8', ltr: 'M4 8h15M15 4l4 4-4 4M4 17h8',
+    info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 11v5M12 8h.01',
     crop: 'M6 2v16h16M2 6h16v16', fit: 'M3 5v14M21 5v14M7 12h10M10 9l-3 3 3 3M14 9l3 3-3 3',
   };
   const navL = document.createElement('div'); navL.className = 'bvt-g';
@@ -846,6 +847,119 @@
     if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); histGo(e.key === 'ArrowLeft' ? -1 : 1); }
     else if (e.ctrlKey && (e.key === 'l' || e.key === 'L')) { e.preventDefault(); editBookPath(); }
   });
+
+  // ---------- プロパティ（ファイルと、PDF の中に書かれている情報） ----------
+  const prop = document.createElement('dialog');
+  prop.id = 'bvProp';
+  prop.innerHTML = '<div class="bvp-hd"><strong>プロパティ</strong><button class="bvt-b" data-x title="閉じる（Esc）">✕</button></div><div class="bvp-body"></div>';
+  document.body.append(prop);
+  const propBody = prop.querySelector('.bvp-body');
+  prop.addEventListener('click', (e) => { if (e.target === prop || e.target.closest('[data-x]')) prop.close(); });  // 外がわを押しても閉じる
+  for (const t of ['keydown', 'wheel', 'dblclick', 'mousemove']) prop.addEventListener(t, (e) => e.stopPropagation());  // 後ろの画面が動かないように
+
+  const PAPER = [['A3', 297, 420], ['A4', 210, 297], ['A5', 148, 210], ['A6・文庫', 105, 148], ['B4', 257, 364], ['B5', 182, 257], ['B6', 128, 182], ['レター', 216, 279], ['リーガル', 216, 356]];
+  function paperText(page) {
+    const v = page.getViewport({ scale: 1 }), k = (page.userUnit || 1) * 25.4 / 72;
+    const w = Math.round(v.width * k), h = Math.round(v.height * k), a = Math.min(w, h), b = Math.max(w, h);
+    const p = PAPER.find((x) => Math.abs(x[1] - a) <= 2 && Math.abs(x[2] - b) <= 2);
+    return w + ' × ' + h + ' mm（' + (p ? p[0] + '・' : '') + (w === h ? '正方形' : w > h ? '横長' : '縦長') + '）';
+  }
+  // PDF の日付（D:20240131…）を、この PC の時刻にする。読めない書き方のときは、そのまま出す
+  const pdfDate = (s) => { if (!s) return ''; const d = pdfjsLib.PDFDateString.toDateObject(s); return d && !isNaN(d) ? dateText(d.getTime()) : String(s); };
+  async function pdfProps(blob, now) {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
+    const range = new pdfjsLib.PDFDataRangeTransport(blob.size, null);
+    range.requestDataRange = (a, b) => { blob.slice(a, b).arrayBuffer().then((x) => range.onDataRange(a, new Uint8Array(x))); };
+    const task = pdfjsLib.getDocument({ range, length: blob.size, disableAutoFetch: true, disableStream: true, rangeChunkSize: 262144, cMapUrl: CMAP_URL, cMapPacked: true, standardFontDataUrl: FONT_URL });
+    try {
+      const pdf = await task.promise, n = pdf.numPages;
+      const { info, metadata: m } = await pdf.getMetadata();
+      const xmp = (k) => { const v = m && m.get(k); return Array.isArray(v) ? v.join('、') : v || ''; };
+      const txt = (v, k) => String(v || '').trim() || xmp(k).trim();
+      const first = paperText(await pdf.getPage(1));
+      let cur = first;  // いま出しているページ（見開きなら2つ）に、大きさのちがうものがあるか
+      for (const i of now) if (i < n && cur === first) cur = paperText(await pdf.getPage(i + 1));
+      // 文字が入っているか：はじめ・まん中・おわりなど、何ページか見てみる
+      let text = false;
+      for (const i of new Set([0, 1, 2, n >> 2, n >> 1, (n * 3) >> 2, n - 1].filter((x) => x >= 0 && x < n))) {
+        const c = await (await pdf.getPage(i + 1)).getTextContent();
+        if (c.items.some((t) => t.str && t.str.trim())) { text = true; break; }
+      }
+      const outline = await pdf.getOutline().catch(() => null);
+      const perm = await pdf.getPermissions(), F = pdfjsLib.PermissionFlag, can = (f) => (!perm || perm.includes(f) ? 'できる' : 'できない');
+      return [
+        ['題名', txt(info.Title, 'dc:title')], ['作成者', txt(info.Author, 'dc:creator')], ['サブタイトル', txt(info.Subject, 'dc:description')], ['キーワード', txt(info.Keywords, 'pdf:keywords')],
+        ['作成日時', pdfDate(info.CreationDate)], ['更新日時', pdfDate(info.ModDate)],
+        ['作ったソフト', txt(info.Creator, 'xmp:creatortool')], ['PDFにしたソフト', txt(info.Producer, 'pdf:producer')], ['PDFの版', info.PDFFormatVersion],
+        ['ページ数', n + ' ページ'], ['用紙の大きさ', cur === first ? first : '1ページ目：' + first + '\n今のページ：' + cur],
+        ['文字', text ? 'あり（探す・コピーができる）' : '調べたページには見つからない（絵だけの PDF かもしれない）'], ['目次', outline && outline.length ? 'あり' : 'なし'],
+        ['制限', info.EncryptFilterName || perm ? 'あり（作った人の設定では、印刷：' + can(F.PRINT) + '、コピー：' + can(F.COPY) + '）' : 'なし'],
+      ];
+    } finally { task.destroy().catch(() => { }); }
+  }
+  async function zipProps(blob) {
+    const zip = await openZip(blob), v = zipVolumes(zip);
+    return [v ? ['入っている本', v.length + ' 冊'] : ['ページ数', zipPages(zip).length + ' ページ（画像の数）']];
+  }
+  let propTok = 0;
+  async function showProps(it) {
+    if (!it) return;
+    const tok = ++propTok, top = it.parent || it, path = top.path, name = nameOf(path), ext = name.split('.').pop().toUpperCase();
+    const rows = (a) => a.map(([k, v]) => `<dt>${esc(k)}</dt><dd${v ? '' : ' class="none"'}>${esc(v || '（書かれていない）')}</dd>`).join('');
+    const vol = it.parent && !it.single ? it.entry : '';
+    const head = '<h4>ファイル</h4><dl>' + rows([['名前', name], ['場所', parentOf(path)], ['種類', ext], ['大きさ', sizeText(top.size) + '（' + Number(top.size).toLocaleString() + ' バイト）'], ['更新日時', dateText(top.mtime)]].concat(vol ? [['読んでいる巻', vol]] : [])) + '</dl>';
+    const h2 = it.kind === 'pdf' ? 'PDF の中の情報' : '中身';
+    propBody.innerHTML = head + `<h4>${h2}</h4><p class="bvp-wait">調べています…</p>`;
+    sideHide(); menuHide();
+    if (!prop.open) prop.showModal();
+    propBody.scrollTop = 0;
+    let html;
+    try {
+      const blob = await getBookFile(it);
+      html = '<dl>' + rows(it.kind === 'pdf' ? await pdfProps(blob, R.open && R.item && R.item.id === it.id && R.view ? R.view : []) : await zipProps(blob)) + '</dl>';
+    } catch (e) {
+      html = '<p class="bvp-wait">' + esc(e && e.name === 'PasswordException' ? 'パスワードのかかった PDF なので、中の情報は見られません' : '中の情報を読めませんでした：' + errText(e)) + '</p>';
+    }
+    if (tok === propTok && prop.open) propBody.innerHTML = head + `<h4>${h2}</h4>` + html;
+  }
+  prop.addEventListener('close', () => { propTok++; });
+  const infoBtn = Object.assign(document.createElement('button'), { className: 'bvt-b', id: 'bvtInfo', title: 'プロパティ（Alt＋Enter）', innerHTML: svg(IC.info) });
+  infoBtn.onclick = () => { closeView(); showProps(R.item); };
+  $('markBtn').after(infoBtn);
+
+  // 一覧の本を右クリック → 「プロパティ」
+  const menu = document.createElement('div');
+  menu.id = 'bvMenu'; menu.hidden = true; menu.innerHTML = '<button>プロパティ</button>';
+  document.body.append(menu);
+  let menuItem = null;
+  function menuHide() { menu.hidden = true; menuItem = null; }
+  function menuShow(e, it) {
+    e.preventDefault();
+    menuItem = it; menu.hidden = false;
+    menu.style.left = Math.min(e.clientX, window.innerWidth - menu.offsetWidth - 4) + 'px';
+    menu.style.top = Math.min(e.clientY, window.innerHeight - menu.offsetHeight - 4) + 'px';
+  }
+  menu.firstChild.onclick = () => showProps(menuItem);
+  document.addEventListener('pointerdown', (e) => { if (!menu.contains(e.target)) menuHide(); }, true);
+  document.addEventListener('wheel', menuHide, { capture: true, passive: true });
+  window.addEventListener('blur', menuHide);
+  listEl.addEventListener('contextmenu', (e) => {
+    const r = e.target.closest('.xp-row'), x = r && X.rows[+r.dataset.i];
+    if (x) select(+r.dataset.i);
+    if (x && x.item) menuShow(e, x.item); else menuHide();
+  });
+  sList.addEventListener('contextmenu', (e) => {
+    const r = e.target.closest('.bvs-it'), x = r && S.rows[+r.dataset.i];
+    if (x && x.item) menuShow(e, x.item); else menuHide();
+  });
+  window.addEventListener('keydown', (e) => {
+    if (!menu.hidden) { menuHide(); if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); return; } }
+    if (!e.altKey || e.key !== 'Enter' || prop.open) return;  // Alt＋Enter（エクスプローラーと同じ）
+    const x = !lib.hidden && X.rows && X.rows.find((r) => r.full === X.sel);
+    const it = !reader.hidden ? R.item : x && x.item;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (it) showProps(it);
+  }, true);
 
   // ---------- はじめに ----------
   (async () => {
