@@ -1,0 +1,50 @@
+{
+  "name": "bookviewer-windows",
+  "productName": "BookViewer",
+  "version": "1.6.2",
+  "description": "BookViewer Windows版（漫画ZIP・RARと小説PDFを読む）",
+  "author": "bibilimiter",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "web": "node build-web.js",
+    "start": "node build-web.js && electron .",
+    "dist": "node build-web.js && electron-builder --win zip --x64"
+  },
+  "devDependencies": {
+    "electron": "45.8.3",
+    "electron-builder": "26.18.0",
+    "pdfjs-dist": "3.11.174",
+    "resedit": "2.0.3"
+  },
+  "build": {
+    "appId": "io.github.bibilimiter.bookviewer",
+    "productName": "BookViewer",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**",
+      "web/**",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false,
+      "target": [
+        "zip"
+      ]
+    },
+    "afterPack": "./after-pack.js",
+    "artifactName": "BookViewer-Windows-${version}.zip",
+    "electronLanguages": [
+      "ja",
+      "en-US"
+    ]
+  },
+  "dependencies": {
+    "node-unrar-js": "2.0.2"
+  }
+}
