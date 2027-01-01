@@ -30,6 +30,7 @@ if (isApp) try {
   } else if (last && typeof last.id === 'string' && last.id.startsWith('file:')) {
     // 前回、本のフォルダの外の本（ダブルクリックで開いたもの）を開いたまま終えた：その本を開きなおす
     launch = ipcRenderer.sendSync('bv:stat', last.id.slice(5));
+    if (launch && typeof last.entry === 'string') launch.entry = last.entry;  // 何巻かのまとめの中で、読んでいた巻
     localStorage.removeItem('bv_last');
   }
 } catch (e) { }

@@ -255,14 +255,23 @@
     if (e.dir) go(e.full);
     else openBookItem(e.item);
   }
-  async function openBookItem(it) {
+  async function openBookItem(it, entry) {
     X.sel = it.path;
     X.recent = [{ p: it.path, t: Date.now() }].concat(X.recent.filter((r) => r.p !== it.path)).slice(0, 30);
     saveJson('bv_win_recent', X.recent);
-    try { await openItem(it); } catch (e) { alert('開けませんでした：' + errText(e)); }
+    try { if (!(entry && await openVolume(it, entry))) await openItem(it); } catch (e) { alert('開けませんでした：' + errText(e)); }
+  }
+  // まとめの中の、読んでいた巻を開く（もどると巻の一覧）。その巻がもうなければ false
+  async function openVolume(it, entry) {
+    let vols = null;
+    try { vols = zipVolumes(await openZip(await getBookFile(it))); } catch (e) { return false; }
+    if (!vols || vols.length < 2 || !vols.some((v) => v.name === entry)) return false;
+    showSet(it, vols);
+    openBook(SET.vols.find((v) => v.entry === entry));
+    return true;
   }
   // 最近の本・ダブルクリックした本：そのフォルダを出してから開く（本を閉じると、そのフォルダにもどる）
-  async function openPath(full) {
+  async function openPath(full, entry) {
     if (!(await D.exists(full))) { alert('「' + full + '」が見つかりません（移したか、消したかもしれません）'); X.recent = X.recent.filter((r) => r.p !== full); saveJson('bv_win_recent', X.recent); renderSide(); return; }
     const dir = parentOf(full);
     await go(dir);
@@ -271,7 +280,7 @@
       const r = await D.list(dir), f = r.ok && r.entries.find((x) => !x.dir && join(dir, x.name) === full);
       if (f) e = { item: bookItem(full, f.name, f.size, f.mtime, dir) };
     }
-    if (e) openBookItem(e.item);
+    if (e) openBookItem(e.item, entry);
   }
 
   listEl.addEventListener('click', (e) => { const r = e.target.closest('.xp-row'); if (r) select(+r.dataset.i); });
@@ -970,7 +979,7 @@
     let start = loadJson('bv_win_dir', null);
     if (start == null || (start !== PC && !(await D.exists(start)))) start = X.places.documents || PC;
     if (f) {
-      await openPath(f.path);  // 前回の本の覚えは消してあるので、今のアプリはほかの本を開かない
+      await openPath(f.path, f.entry);  // 前回の本の覚えは消してあるので、今のアプリはほかの本を開かない
     } else {
       await go(start);
       listEl.focus();
