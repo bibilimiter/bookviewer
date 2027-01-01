@@ -1,7 +1,7 @@
 // BookViewer：漫画（JPEG の入った ZIP）と小説（PDF）を読む。Windows・Android・iPad のブラウザで動く（PWA）
 'use strict';
 
-const APP_VERSION = 'v47';  // 画面を直したら、sw.js の VERSION といっしょに上げる
+const APP_VERSION = 'v48';  // 画面を直したら、sw.js の VERSION といっしょに上げる
 
 const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 // 日本語の文字の読み方の表（CMap）と標準の字の形。これがないと、日本語の PDF から文字を取り出せないことがある
@@ -484,6 +484,7 @@ const RESUME = { last: loadJson('bv_last', null) };
 async function resumeLast() {
   if (document.readyState === 'loading') await new Promise((r) => document.addEventListener('DOMContentLoaded', r, { once: true }));  // 🎧 の部品（listen.js）を待つ
   const last = RESUME.last;
+  if (LAUNCH.got) { RESUME.last = null; return; }  // v48：ダブルクリックで開いたファイルを先にする
   if (!last || R.open || SET.open || (window.LISTEN && LISTEN.isOpen())) return;
   const it = (LIB.items || []).find((x) => x.id === last.id);
   if (!it) {
@@ -501,6 +502,43 @@ async function resumeLast() {
       }
     } catch (e) { }
   }
+  openItem(it);
+}
+
+// ---------------- v48：エクスプローラーで PDF をダブルクリックしたら、その PDF を開く ----------------
+// アプリとしてインストールしたときだけ（Windows の Edge / Chrome）。manifest の file_handlers で PDF を受けとる
+// 本棚にある本（えらんだフォルダの中・取りこんだ本）なら同じ本として開き、読んだ位置・しおりもそのまま使う
+const LAUNCH = { got: false };
+if ('launchQueue' in window) {
+  window.launchQueue.setConsumer((params) => {
+    const h = params && params.files && params.files.find((f) => f.kind === 'file' && BOOK_RE.test(f.name));
+    if (h) { LAUNCH.got = true; RESUME.last = null; openLaunched(h).catch((e) => alert('開けませんでした：' + errText(e))); }
+  });
+}
+async function launchedItem(h) {
+  const f = await h.getFile();
+  // えらんだフォルダの中のファイルなら、本棚の本と同じ id（dir:フォルダ/名前）にする
+  let path = null;
+  if (DIR.handle) { try { path = await DIR.handle.resolve(h); } catch (e) { } }
+  if (path && path.length) {
+    const id = 'dir:' + path.join('/');
+    const it = DIR.items.find((x) => x.id === id);
+    if (it) return it;
+    const folder = path.slice(0, -1).map((x) => x + '/').join('');
+    return { id, src: 'dir', title: baseName(h.name), folder, kind: kindOf(h.name), handle: h, dir: DIR.handle, size: f.size, mtime: f.lastModified };
+  }
+  // 取りこんだ本に同じファイル（大きさと日付、または名前が同じ）があれば、それとして開く
+  let local = [];
+  try { local = await dbAll('books'); } catch (e) { }
+  const b = local.find((x) => x.size === f.size && x.kind === kindOf(h.name) && ((x.mtime && x.mtime === f.lastModified) || x.title.replace(/\.book$/i, '') === baseName(h.name)));
+  if (b) return Object.assign({}, b, { title: b.title.replace(/\.book$/i, '') });
+  // 本棚にない PDF：本棚には入れずに開く（読んだ位置は名前と大きさで覚える）
+  return { id: 'file:' + h.name + ':' + f.size, src: 'file', title: baseName(h.name), kind: kindOf(h.name), handle: h, size: f.size, mtime: f.lastModified };
+}
+async function openLaunched(h) {
+  const it = await launchedItem(h);
+  if (window.LISTEN && LISTEN.isOpen()) { LISTEN.close(); $('library').hidden = false; }
+  if (R.open) { releaseBook(); openBook(it, true); return; }  // 読んでいる本と入れかえる（「もどる」で本棚へ）
   openItem(it);
 }
 
@@ -542,7 +580,7 @@ async function getBookFile(item) {
     if (!e) throw new Error('「' + item.title + '」が見つかりません');
     return zip.blob(e, item.kind === 'pdf' ? 'application/pdf' : 'application/zip');
   }
-  if (item.src === 'dir') return item.handle.getFile();
+  if (item.src === 'dir' || item.src === 'file') return item.handle.getFile();
   const f = await dbGet('files', item.id);
   if (!f) throw new Error('本の中身が見つかりません。取りこみなおしてください');
   return f;
