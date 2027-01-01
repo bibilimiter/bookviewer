@@ -15,7 +15,7 @@ fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(path.join(OUT, 'lib'), { recursive: true });
 
 const copy = (rel) => fs.cpSync(path.join(ROOT, rel), path.join(OUT, rel), { recursive: true });
-['style.css', 'listen.js', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'cmaps', 'standard_fonts'].forEach(copy);
+['style.css', 'listen.js', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon2-180.png', 'icon2-192.png', 'icon2-512.png', 'cmaps', 'standard_fonts'].forEach(copy);
 for (const f of ['pdf.min.js', 'pdf.worker.min.js']) fs.copyFileSync(path.join(PDFJS, f), path.join(OUT, 'lib', f));
 for (const f of ['android.js', 'android.css']) fs.copyFileSync(path.join(__dirname, 'src', f), path.join(OUT, f));
 
