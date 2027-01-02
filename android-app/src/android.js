@@ -1,6 +1,6 @@
 // BookViewer Android版だけで動く部分（今のアプリの app.js・listen.js のあとに読む）
 // ・ファイルアプリなどで PDF / ZIP をタップしたら、その本を開く（本棚にある本なら、その本として開く）
-// ・本棚にない本は、開いたあとで本棚に取りこむ（読んだ位置はそのまま続く）
+// ・本棚にない本は、「本棚に入れて読む」か「見るだけ」かを聞く。入れるときは、開いたあとで取りこむ（読んだ位置はそのまま続く）
 // ・読んでいる間は画面を消さない（アプリ側の機能を使う）
 'use strict';
 (() => {
@@ -119,6 +119,29 @@
     } finally { importing.delete(id); }
   }
 
+  // 本棚にない本をタップしたとき：「本棚に入れて読む」か「見るだけ」かを聞く（やめると開かない）
+  function askMode(f) {
+    return new Promise((done) => {
+      const big = f.size > IMPORT_MAX;
+      const back = document.createElement('div');
+      back.className = 'dlgback bv-ask';
+      back.innerHTML = '<div class="dlg"><div class="ask-t"></div><div class="ask-s"></div><div class="mlist">' +
+        '<button class="btn" data-m="import">📚 本棚に入れて読む</button>' +
+        '<button class="btn" data-m="view">👀 見るだけ（本棚に入れない）</button>' +
+        '<button class="btn ask-no" data-m="">やめる</button></div></div>';
+      back.querySelector('.ask-t').textContent = '「' + baseName(f.name) + '」';
+      back.querySelector('.ask-s').textContent = mbText(f.size) + (big ? '　大きいので本棚には入れられません（1GB まで）' : '');
+      if (big) back.querySelector('[data-m="import"]').disabled = true;
+      const end = (m) => { back.remove(); done(m); };
+      back.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-m]');
+        if (b) end(b.dataset.m || null);
+        else if (e.target === back) end(null);
+      });
+      document.body.append(back);
+    });
+  }
+
   async function openTapped() {
     let f = null;
     try { f = JSON.parse(A.takeOpen() || 'null'); } catch (e) { }
@@ -126,6 +149,11 @@
     if (!BOOK_RE.test(f.name)) { alert('「' + f.name + '」は開けません（PDF・ZIP・CBZ だけです）'); return; }
     try {
       const it = await itemOf(f);
+      let mode = null;
+      if (it.tapped) {  // 本棚にない本：先に聞く
+        mode = await askMode(f);
+        if (!mode) return;
+      }
       if (typeof RESUME !== 'undefined') RESUME.last = null;  // 前回の本より、タップした本を先にする
       if (window.LISTEN && LISTEN.isOpen()) { LISTEN.close(); $('library').hidden = false; }
       if (R.open) { releaseBook(); openBook(it, true); }  // 読んでいる本と入れかえる（「もどる」で本棚へ）
@@ -133,7 +161,7 @@
         if (!$('setView').hidden) $('setView').hidden = true;
         await openItem(it);
       }
-      if (it.tapped) setTimeout(() => importLater(it), 1500);  // 表示を先に。取りこみは少しあとで
+      if (mode === 'import') setTimeout(() => importLater(it), 1500);  // 表示を先に。取りこみは少しあとで
     } catch (e) { alert('開けませんでした：' + errText(e)); }
   }
   // アプリが動いている間にタップされたときは、アプリ側からこれが呼ばれる
