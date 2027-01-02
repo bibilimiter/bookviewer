@@ -1,2 +1,8 @@
 /* BookViewer Android版だけの見た目（今は特になし。アプリの中では「デスクトップ版サイト」の注意を出さない） */
 body.bv-android #desktopWarn { display: none !important; }
+/* タップで開いた本の「本棚に入れる／見るだけ」 */
+.bv-ask .ask-t { font-size: 17px; font-weight: bold; margin-bottom: 4px; word-break: break-all; }
+.bv-ask .ask-s { color: var(--sub); font-size: 13px; margin-bottom: 12px; }
+.bv-ask .mlist .btn { padding: 12px; font-size: 16px; }
+.bv-ask .mlist .btn:disabled { opacity: .4; }
+.bv-ask .ask-no { background: transparent; }
